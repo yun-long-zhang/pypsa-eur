@@ -1,0 +1,1692 @@
+# SPDX-FileCopyrightText: Contributors to PyPSA-Eur <https://github.com/pypsa/pypsa-eur>
+#
+# SPDX-License-Identifier: CC0-1.0
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#top-level-configuration
+#version: 0.13.0
+version: v2025.04.0
+tutorial: false
+
+logging:
+  level: INFO
+  format: '%(levelname)s:%(name)s:%(message)s'
+
+remote:
+  ssh: ""
+  path: ""
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#run
+run:
+  prefix: ""
+  name: all
+  #"9-yes-mid-0-140-nopolicy" #all
+  #- test-elec-no-onshore-wind
+  scenarios:
+    enable: true
+    file: config/scenarios_water.yaml
+  disable_progressbar: true
+  shared_resources:
+    policy: true
+    exclude: []
+      #- "resources/costs_2050.csv"
+      
+  shared_cutouts: true
+  use_shadow_directory: false # Set to false if problems regarding missing directories occur
+
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#foresight
+foresight: overnight  # options are overnight, myopic, perfect (perfect is not yet implemented)
+# if you use myopic or perfect foresight, set the investment years in "planning_horizons" belo
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#scenario
+# Wildcard docs in https://pypsa-eur.readthedocs.io/en/latest/wildcards.html
+scenario:
+  ll:
+  - vopt
+  clusters:
+  - 39
+  #- 128
+  #- 256
+  opts:
+  - ''
+  sector_opts:
+  - ''
+  planning_horizons:
+  # - 2020
+  #- 2030
+  # - 2040
+  - 2050
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#countries
+countries: ['AL', 'AT', 'BA', 'BE', 'BG', 'CH', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GB', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'ME', 'MK', 'NL', 'NO', 'PL', 'PT', 'RO', 'RS', 'SE', 'SI', 'SK', 'XK']
+#countries: ['SE'] 5 for finland, 4 for SE
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#snapshots
+snapshots:
+  start: "2013-01-01"
+  end: "2014-01-01"
+  inclusive: 'left'
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#enable
+enable:
+  retrieve: auto
+  retrieve_databundle: true
+  retrieve_cost_data: false
+  build_cutout: false
+  retrieve_cutout: true
+  drop_leap_day: true
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#co2-budget
+co2_budget:
+  2020: 0.720 # average emissions of 2019 to 2021 relative to 1990, CO2 excl LULUCF, EEA data, European Environment Agency. (2023a). Annual European Union greenhouse gas inventory 1990–2021 and inventory report 2023 - CRF Table. https://unfccc.int/documents/627830
+  2025: 0.648 # With additional measures (WAM) projection, CO2 excl LULUCF, European Environment Agency. (2023e). Member States’ greenhouse gas (GHG) emission projections 2023. https://www.eea.europa.eu/en/datahub/datahubitem-view/4b8d94a4-aed7-4e67-a54c-0623a50f48e8
+  2030: 0.450 # 55% reduction by 2030 (Ff55)
+  2035: 0.250
+  2040: 0.100 # 90% by 2040
+  2045: 0.050
+  2050: 0.000
+
+  # CO2 budget as a fraction of 1990 emissions  46Gt
+# this is over-ridden if CO2Lx is set in sector_opts
+# this is also over-ridden if cb is set in sector_opts
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#electricity
+electricity:
+  voltages: [220., 300., 330., 380., 400., 500., 750.]
+  base_network: osm-prebuilt
+  osm-prebuilt-version: 0.6
+  gaslimit_enable: false
+  gaslimit: false  #Global gas usage limit
+  co2limit_enable: false  #Add an overall absolute carbon-dioxide emissions limit configured in electricity: co2limit in prepare_network. Warning: This option should currently only be used with electricity-only networks, not for sector-coupled networks.
+  co2limit: 7.75e+7   #Cap on total annual system carbon dioxide emissions
+  co2base: 1.487e+9   #Reference value of total annual system carbon dioxide emissions if relative emission reduction target is specified in {opts} wildcard.
+
+  operational_reserve:
+    activate: false
+    epsilon_load: 0.02  #share of total load
+    epsilon_vres: 0.02   #share of total renewable supply
+    contingency: 4000    #fixed reserve capacity
+
+  max_hours:
+    battery: 6
+    H2: 168
+
+  extendable_carriers:
+    Generator: [solar, solar-hsat, onwind, offwind-ac, offwind-dc, offwind-float, OCGT, CCGT]
+    StorageUnit: [] # battery, H2
+    Store: [battery, H2]
+    Link: [] # H2 pipeline
+
+  #powerplants_filter: (DateOut >= 2024 or DateOut != DateOut) and not (Country == 'Germany' and Fueltype == 'Nuclear')
+  powerplants_filter: (DateOut >= 2050 or DateOut != DateOut) and not (Country in ['Germany', 'Switzerland', 'Austria', 'Belgium'] and Fueltype == 'Nuclear')
+  custom_powerplants: false
+  everywhere_powerplants: []
+
+  conventional_carriers: [nuclear, oil, OCGT, CCGT, coal, lignite, geothermal, biomass]
+  renewable_carriers: [solar, solar-hsat, onwind, offwind-ac, offwind-dc, offwind-float, hydro]
+
+  estimate_renewable_capacities:  #Activate routine to estimate renewable capacities in rule add_electricity.
+    enable: true
+    from_gem: true
+    year: 2020
+    expansion_limit: false
+    technology_mapping:
+      Offshore: offwind-ac
+      Onshore: onwind
+      PV: solar
+
+  autarky:
+    enable: false  #Require each node to be autarkic by removing all lines and links.
+    by_country: false  #Require each country to be autarkic by removing all cross-border lines and links. electricity: autarky must be enabled.
+  transmission_limit: v1.5
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#atlite
+atlite:
+  cutout_directory: cutouts
+  default_cutout: europe-2013-sarah3-era5
+  nprocesses: 4  #Number of parallel processes in cutout preparation
+  show_progress: false
+  cutouts:
+    # use 'base' to determine geographical bounds and time span from config
+    # base:
+      # module: era5
+    europe-2013-sarah3-era5:
+      module: [sarah, era5] # in priority order
+      x: [-12., 42.]
+      y: [33., 72.]
+      dx: 0.3  #Grid resolution for longitude >0.25
+      dy: 0.3
+      time: ['2013', '2013']
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#renewable
+renewable:
+  onwind:
+    cutout: europe-2013-sarah3-era5 #Specifies the directory where the relevant weather data ist stored.
+    cutout: default
+    resource:
+      method: wind
+      turbine: Vestas_V112_3MW
+      smooth: false   #Switch to apply a gaussian kernel density smoothing to the power curve.
+      add_cutout_windspeed: true
+    resource_classes: 1
+    capacity_per_sqkm: 3  #Allowable density of wind turbine placement.  NE paper
+    # correction_factor: 0.93
+    corine:
+      grid_codes: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32]
+      distance: 1000
+      distance_grid_codes: [1, 2, 3, 4, 5, 6]
+    luisa: false
+      # grid_codes: [1111, 1121, 1122, 1123, 1130, 1210, 1221, 1222, 1230, 1241, 1242]
+      # distance: 1000
+      # distance_grid_codes: [1111, 1121, 1122, 1123, 1130, 1210, 1221, 1222, 1230, 1241, 1242]
+    natura: true  #Switch to exclude Natura 2000 natural protection areas. Area is excluded if true.
+    excluder_resolution: 100
+    clip_p_max_pu: 1.e-2
+  offwind-ac:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    resource:
+      method: wind  #Must be ‘wind’
+      turbine: NREL_ReferenceTurbine_2020ATB_5.5MW #Specifies the turbine type and its characteristic power curve.
+      smooth: false #Switch to apply a gaussian kernel density smoothing to the power curve.
+      add_cutout_windspeed: true
+    resource_classes: 1
+    capacity_per_sqkm: 2  #Allowable density of wind turbine placement. ScholzPhd Tab 4.3.1: 10MW/km^2 and assuming 30% fraction of the already restricted area is available for installation of wind generators due to competing land use and likely public acceptance issues.
+    correction_factor: 0.8855  #Correction factor for capacity factor time series.
+    corine: [44, 255]
+    luisa: false # [0, 5230]
+    natura: true
+    ship_threshold: 400
+    max_depth: 60
+    max_shore_distance: 30000
+    excluder_resolution: 200 #Resolution on which to perform geographical elibility analysis.
+    clip_p_max_pu: 1.e-2
+    landfall_length: 10
+  offwind-dc:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    resource:
+      method: wind
+      turbine: NREL_ReferenceTurbine_2020ATB_5.5MW
+      smooth: false
+      add_cutout_windspeed: true
+    resource_classes: 1
+    capacity_per_sqkm: 2
+    correction_factor: 0.8855
+    corine: [44, 255]
+    luisa: false # [0, 5230]
+    natura: true
+    ship_threshold: 400
+    max_depth: 60
+    min_shore_distance: 30000
+    excluder_resolution: 200
+    clip_p_max_pu: 1.e-2
+    landfall_length: 10
+  offwind-float:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    resource:
+      method: wind
+      turbine: NREL_ReferenceTurbine_5MW_offshore
+      smooth: false
+      add_cutout_windspeed: true
+    resource_classes: 1
+    # ScholzPhd Tab 4.3.1: 10MW/km^2
+    capacity_per_sqkm: 2
+    correction_factor: 0.8855
+    # proxy for wake losses
+    # from 10.1016/j.energy.2018.08.153
+    # until done more rigorously in #153
+    corine: [44, 255]
+    natura: true
+    ship_threshold: 400
+    excluder_resolution: 200
+    min_depth: 60
+    max_depth: 1000
+    clip_p_max_pu: 1.e-2
+    landfall_length: 10
+  solar:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    resource:
+      method: pv
+      panel: CSi  #One of {‘Csi’, ‘CdTe’, ‘KANENA’} as defined in atlite . 
+      orientation:
+        slope: 35.  #Specifies the tilt angle (or slope) of the solar panel. A slope of zero corresponds to the face of the panel aiming directly overhead. A positive tilt angle steers the panel towards the equator.
+        azimuth: 180.
+    resource_classes: 1
+    capacity_per_sqkm: 5.1  #Allowable density of solar panel placement.
+    # correction_factor: 0.854337
+    corine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 26, 31, 32]
+    luisa: false # [1111, 1121, 1122, 1123, 1130, 1210, 1221, 1222, 1230, 1241, 1242, 1310, 1320, 1330, 1410, 1421, 1422, 2110, 2120, 2130, 2210, 2220, 2230, 2310, 2410, 2420, 3210, 3320, 3330]
+    natura: true
+    excluder_resolution: 100
+    clip_p_max_pu: 1.e-2  #To avoid too small values in the renewables` per-unit availability time series values below this threshold are set to zero.
+  solar-hsat:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    resource:
+      method: pv
+      panel: CSi  #One of {‘Csi’, ‘CdTe’, ‘KANENA’} as defined in atlite
+      orientation:
+        slope: 35. #Specifies the tilt angle (or slope) of the solar panel. A slope of zero corresponds to the face of the panel aiming directly overhead. A positive tilt angle steers the panel towards the equator.
+        azimuth: 180. #Specifies the azimuth orientation of the solar panel. South corresponds to 180.°.
+      tracking: horizontal
+    resource_classes: 1
+    capacity_per_sqkm: 4.43 # 15% higher land usage acc. to NREL 
+    corine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 26, 31, 32]
+    luisa: false # [1111, 1121, 1122, 1123, 1130, 1210, 1221, 1222, 1230, 1241, 1242, 1310, 1320, 1330, 1410, 1421, 1422, 2110, 2120, 2130, 2210, 2220, 2230, 2310, 2410, 2420, 3210, 3320, 3330]
+    natura: true
+    excluder_resolution: 100
+    clip_p_max_pu: 1.e-2
+  hydro:
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    carriers: [ror, PHS, hydro]  #Specifies the types of hydro power plants to build per-unit availability time series for. ‘ror’ stands for run-of-river plants, ‘PHS’ represents pumped-hydro storage, and ‘hydro’ stands for hydroelectric dams.
+    PHS_max_hours: 6 #Maximum state of charge capacity of the pumped-hydro storage (PHS) in terms of hours at full output capacity p_nom
+    hydro_max_hours: "energy_capacity_totals_by_country" # one of energy_capacity_totals_by_country, estimate_by_large_installations or a float
+    flatten_dispatch: false  #Consider an upper limit for the hydro dispatch. The limit is given by the average capacity factor plus the buffer given in flatten_dispatch_buffer
+    flatten_dispatch_buffer: 0.2
+    clip_min_inflow: 1.0
+    eia_norm_year: false
+    eia_correct_by_capacity: false
+    eia_approximate_missing: false
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#conventional
+conventional:
+  unit_commitment: false  #Allow the overwrite of ramp_limit_up, ramp_limit_start_up, ramp_limit_shut_down, p_min_pu, min_up_time, min_down_time, and start_up_cost of conventional generators. Refer to the CSV file „unit_commitment.csv“.
+  dynamic_fuel_price: false #Refer to the CSV file “data/validation/monthly_fuel_price.csv”.
+  nuclear:
+    p_max_pu: "data/nuclear_p_max_pu.csv" # float of file name
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#lines
+lines:
+  types:
+    220.: "Al/St 240/40 2-bundle 220.0"
+    300.: "Al/St 240/40 3-bundle 300.0"
+    330.: "Al/St 240/40 3-bundle 300.0"
+    380.: "Al/St 240/40 4-bundle 380.0"
+    400.: "Al/St 240/40 4-bundle 380.0"
+    500.: "Al/St 240/40 4-bundle 380.0"
+    750.: "Al/St 560/50 4-bundle 750.0"
+  s_max_pu: 0.7
+  s_nom_max: .inf
+  max_extension: 20000 #MW
+  length_factor: 1.25 #Correction factor to account for the fact that buses are not connected by lines through air-line distance.
+  reconnect_crimea: true #Whether to reconnect Crimea to the Ukrainian gri
+  under_construction: 'keep' # 'zero': set capacity to zero, 'remove': remove, 'keep': with full capacity for lines in grid extract
+  dynamic_line_rating:
+    activate: false
+    cutout: europe-2013-sarah3-era5
+    cutout: default
+    correction_factor: 0.95 #Factor to compensate for overestimation of wind speeds in hourly averaged wind data
+    max_voltage_difference: false #Maximum voltage angle difference in degrees or ‘false’ to disable
+    max_line_rating: false #Maximum line rating relative to nominal capacity without DLR, e.g. 1.3 or ‘false’ to disable
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#links
+links:
+  p_max_pu: 1.0
+  p_nom_max: .inf
+  max_extension: 30000 #MW
+  length_factor: 1.25
+  under_construction: 'keep' # 'zero': set capacity to zero, 'remove': remove, 'keep': with full capacity for lines in grid extract
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#transmission_projects
+transmission_projects:
+  enable: true
+  include:
+    tyndp2020: true
+    nep: true
+    manual: true
+  skip:
+  - upgraded_lines
+  - upgraded_links
+  status:
+  - under_construction
+  - in_permitting
+  - confirmed
+    #- planned_not_yet_permitted
+    #- under_consideration
+  new_link_capacity: 'keep' #keep or zero   Whether to set the new link capacity to the provided capacity or set it to zero.
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#transformers
+transformers:
+  x: 0.1
+  s_nom: 2000.
+  type: ''
+
+# docs-load in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#load
+load:
+  interpolate_limit: 3 #Maximum gap size (consecutive nans) which interpolated linearly.
+  time_shift_for_large_gaps: 1w #Periods which are used for copying time-slices in order to fill large gaps of nans
+  manual_adjustments: true # false
+  scaling_factor: 1.0 #Global correction factor for the load time series.
+  fixed_year: false # false or year (e.g. 2013)
+  supplement_synthetic: true #Whether to supplement missing data for selected time period should be supplemented by synthetic data from https://zenodo.org/records/10820928.
+  distribution_key:
+    gdp: 0.6
+    population: 0.4
+
+# docs
+# TODO: PyPSA-Eur merge issue in prepare_sector_network.py
+# regulate what components with which carriers are kept from PyPSA-Eur;
+# some technologies are removed because they are implemented differently
+# (e.g. battery or H2 storage) or have different year-dependent costs
+# in PyPSA-Eur-Sec
+pypsa_eur:
+  Bus:
+  - AC
+  Link:
+  - DC
+  Generator:
+  - onwind
+  - offwind-ac
+  - offwind-dc
+  - offwind-float
+  - solar-hsat
+  - solar
+  - ror
+  - nuclear
+  StorageUnit:
+  - PHS
+  - hydro
+  Store: []
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#energy
+energy:
+  energy_totals_year: 2019 #The year for the sector energy use. The year must be avaliable in the Eurostat report
+  base_emissions_year: 1990
+  emissions: CO2 #{CO2, All greenhouse gases - (CO2 equivalent)}
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#biomass
+biomass:
+  year: 2040 #Year for which to retrieve biomass potential according to the assumptions of the JRC ENSPRESO .{2010, 2020, 2030, 2040, 2050}
+  scenario: ENS_Med #{“ENS_Low”, “ENS_Med”, “ENS_High”}
+  classes:
+    solid biomass:
+    - Agricultural waste
+    - Fuelwood residues
+    - Secondary Forestry residues - woodchips
+    - Sawdust
+    - Residues from landscape care
+    not included:
+    - Sugar from sugar beet
+    - Rape seed
+    - "Sunflower, soya seed "
+    - Bioethanol barley, wheat, grain maize, oats, other cereals and rye
+    - Miscanthus, switchgrass, RCG
+    - Willow
+    - Poplar
+    - FuelwoodRW
+    - C&P_RW
+    biogas:
+    - Manure solid, liquid
+    - Sludge
+    municipal solid waste:
+    - Municipal waste
+  share_unsustainable_use_retained: #Share of unsustainable biomass use retained using primary production of Eurostat data as reference
+    2020: 1
+    2025: 0.66
+    2030: 0.33
+    2035: 0
+    2040: 0
+    2045: 0
+    2050: 0
+  share_sustainable_potential_available:
+    2020: 0
+    2025: 0.33
+    2030: 0.66
+    2035: 1
+    2040: 1
+    2045: 1
+    2050: 1
+
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#solar-thermal
+solar_thermal:
+  clearsky_model: simple  # should be "simple" or "enhanced"?
+  orientation:
+    slope: 45.
+    azimuth: 180.
+  cutout: default
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#existing-capacities
+existing_capacities: #Only used for sector-coupling studies. The value for grouping years are only used in myopic or perfect foresight scenarios.
+  grouping_years_power: [1920, 1950, 1955, 1960, 1965, 1970, 1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025]
+  grouping_years_heat: [1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2019] # heat grouping years >= baseyear will be ignored
+  threshold_capacity: 10 #Capacities generators and links of below threshold are removed during add_existing_capacities
+  default_heating_lifetime: 20  #Default lifetime for heating technologies
+  conventional_carriers:
+  - lignite
+  - coal
+  - oil
+  - uranium
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#sector
+sector:
+  transport: true
+  heating: true
+  biomass: true
+  industry: true
+  shipping: true
+  aviation: true
+  agriculture: true
+  fossil_fuels: true
+  district_heating:
+    potential: 0.6    #maximum fraction of urban demand which can be supplied by district heating
+    # progress = 0 means today's district heating share, progress = 1 means maximum fraction of urban demand is supplied by district heating
+    progress: #0.5?
+      2020: 0.0
+      2025: 0.15
+      2030: 0.3
+      2035: 0.45
+      2040: 0.6
+      2045: 0.8
+      2050: 1.0
+    district_heating_loss: 0.15
+    supply_temperature_approximation:
+      max_forward_temperature_baseyear:
+        FR: 110
+        DK: 75
+        DE: 109
+        CZ: 130
+        FI: 115
+        PL: 130
+        SE: 102
+        IT: 90
+      min_forward_temperature_baseyear:
+        DE: 82
+      return_temperature_baseyear:
+        DE: 58
+      lower_threshold_ambient_temperature: 0
+      upper_threshold_ambient_temperature: 10
+      rolling_window_ambient_temperature: 72
+      relative_annual_temperature_reduction: 0.01
+    ptes:
+      dynamic_capacity: true
+      max_top_temperature: 90
+      min_bottom_temperature: 35
+    heat_source_cooling: 6 #K
+    heat_pump_cop_approximation:
+      refrigerant: ammonia
+      heat_exchanger_pinch_point_temperature_difference: 5 #K
+      isentropic_compressor_efficiency: 0.8
+      heat_loss: 0.0
+    limited_heat_sources:
+      geothermal:
+        # activate for 85C hydrothermal
+        # key: hydrothermal_85  #file names in Fordatis <https://fordatis.fraunhofer.de/handle/fordatis/341.3?mode=simple>
+        # constant_temperature_celsius: 85
+        key: hydrothermal_65 #Name of the heat source. Must be the same as in heat_pump_sources
+        constant_temperature_celsius: 65
+        column_name: Energy_TWh
+        unit: TWh
+        full_load_hours: 4000 #assumed full-load hours in Manz et al. (used to scale from utilisation to technical potential)
+        ignore_missing_regions: false
+    direct_utilisation_heat_sources:
+    - geothermal
+  heat_pump_sources:
+    urban central:
+    - air
+    urban decentral:
+    - air
+    rural:
+    - air
+    - ground
+  cluster_heat_buses: true
+  heat_demand_cutout: default
+  bev_dsm_restriction_value: 0.75  #Set to 0 for no restriction on BEV DSM
+  bev_dsm_restriction_time: 7  #Time at which SOC of BEV has to be dsm_restriction_value
+  transport_heating_deadband_upper: 20.
+  transport_heating_deadband_lower: 15.
+  ICE_lower_degree_factor: 0.375  #in per cent increase in fuel consumption per degree above deadband
+  ICE_upper_degree_factor: 1.6
+  EV_lower_degree_factor: 0.98
+  EV_upper_degree_factor: 0.63
+  bev_dsm: true  #turns on EV battery
+  bev_dsm_availability: 0.5  #How many cars do smart charging
+  bev_energy: 0.05  #average battery size in MWh
+  bev_charge_efficiency: 0.9  #BEV (dis-)charging efficiency
+  bev_charge_rate: 0.011  #3-phase charger with 11 kW
+  bev_avail_max: 0.95
+  bev_avail_mean: 0.8
+  v2g: true #Allows feed-in to grid from EV battery. 
+  #This is only enabled if BEV demand-side management is enabled, and the share of vehicles participating is V2G is given by bev_dsm_availability.
+  land_transport_fuel_cell_share:  # 1 means all FCEVs
+    2020: 0
+    2025: 0
+    2030: 0
+    2035: 0
+    2040: 0
+    2045: 0
+    2050: 0
+  land_transport_electric_share:  # 1 means all EVs
+    2020: 0
+    2025: 0.15
+    2030: 0.3
+    2035: 0.45
+    2040: 0.7
+    2045: 0.85
+    2050: 1
+  land_transport_ice_share:  #internal combustion engine (ICE) 
+    2020: 1
+    2025: 0.85
+    2030: 0.7
+    2035: 0.55
+    2040: 0.3
+    2045: 0.15
+    2050: 0
+  transport_electric_efficiency: 53.19 # 1 MWh_el = 53.19*100 km
+  transport_fuel_cell_efficiency: 30.003 # 1 MWh_H2 = 30.003*100 km
+  transport_ice_efficiency: 16.0712 # 1 MWh_oil = 16.0712 * 100 km
+  agriculture_machinery_electric_share: 0
+  agriculture_machinery_oil_share: 1
+  agriculture_machinery_fuel_efficiency: 0.7
+  agriculture_machinery_electric_efficiency: 0.3
+  MWh_MeOH_per_MWh_H2: 0.8787
+  MWh_MeOH_per_tCO2: 4.0321
+  MWh_MeOH_per_MWh_e: 3.6907
+  shipping_hydrogen_liquefaction: false  # whether to consider liquefaction costs for shipping H2 demands
+  endogenous_shipping: false
+  shipping_hydrogen_share: #if there is a share, li
+    2020: 0
+    2025: 0
+    2030: 0
+    2035: 0
+    2040: 0
+    2045: 0
+    2050: 0
+  shipping_methanol_share:
+    2020: 0
+    2025: 0.15
+    2030: 0.3
+    2035: 0.5
+    2040: 0.7
+    2045: 0.85
+    2050: 0.4
+  shipping_oil_share:
+    2020: 1
+    2025: 0.85
+    2030: 0.7
+    2035: 0.5
+    2040: 0.3
+    2045: 0.15
+    2050: 0.6
+  shipping_methanol_efficiency: 0.46
+  shipping_oil_efficiency: 0.40
+  aviation_demand_factor: 1.7 #The proportion of demand for aviation compared to today’s consumption
+  endogenous_aviation: true  # 或 False
+  
+  aviation_oil_share: 
+    2050: 0.3
+  aviation_methanol_share: 
+    2050: 0.7
+  HVC_demand_factor: 1.  #The proportion of demand for high-value chemicals compared to today’s consumption
+  time_dep_hp_cop: true
+  heat_pump_sink_T_individual_heating: 55.
+  reduce_space_heat_exogenously: true
+  reduce_space_heat_exogenously_factor:
+    2020: 0.10  # this results in a space heat demand reduction of 10%
+    2025: 0.09  # first heat demand increases compared to 2020 because of larger floor area per capita
+    2030: 0.09
+    2035: 0.11
+    2040: 0.16
+    2045: 0.21
+    2050: 0.29
+  retrofitting:
+    retro_endogen: false #Add retrofitting as an endogenous system which co-optimise space heat savings.
+    cost_factor: 1.0
+    interest_rate: 0.04
+    annualise_cost: true #Annualise the investment costs of retrofitting
+    tax_weighting: false #Weight the costs of retrofitting depending on taxes in countries
+    construction_index: true #Weight the costs of retrofitting depending on labour/material costs per country
+  tes: true   #Add option for storing thermal energy in large water pits associated with district heating systems and individual thermal energy storage (TES)
+  tes_tau:   # 180 day time constant for centralised, 3 day for decentralised, The time constant used to calculate the decay of thermal energy in thermal energy storage (TES): 1-e^(-1/24pi)
+    decentral: 3
+    central: 180
+  boilers: true #Add option for transforming gas into heat using gas boilers
+  resistive_heaters: true
+  oil_boilers: true #Add option for transforming oil into heat using boilers
+  biomass_boiler: true
+  overdimension_heat_generators:
+    decentral: 1.1  #to cover demand peaks bigger than data
+    central: 1.0
+  chp:
+    enable: true  #Currently possible are “gas”, “oil”, “methanol”, “lignite”, “coal” as well as “solid biomass”.
+    fuel:
+    - solid biomass # For solid biomass, CHP with and without CC are added
+    - gas # For all other fuels the same techno economic data from gas CHP is taken
+    micro_chp: false # Only gas is used for micro_chp
+  solar_thermal: true   #Add option for using solar thermal to generate heat.
+  solar_cf_correction: 0.788457  # =  >>> 1/1.2683  The correction factor for the value provided by the solar thermal profile calculations
+  #marginal_cost_storage: 0. #1e-4  currency/MWh  The marginal cost of discharging batteries in distributed grids
+  methanation: true #Add option for transforming hydrogen and CO2 into methane using methanation.
+  coal_cc: false  #Add option for coal CHPs with carbon capture
+  dac: true #Add option for Direct Air Capture (DAC)
+  co2_vent: true  #Add option for vent out CO2 from storages to the atmosphere.
+  heat_vent:
+    urban central: true
+    urban decentral: true
+    rural: true
+  marginal_cost_heat_vent: 0.02
+  
+  allam_cycle_gas: false #Add option to include Allam cycle gas power plants
+  hydrogen_fuel_cell: true #Add option to include hydrogen fuel cell for re-electrification
+  hydrogen_turbine: false   #Add option to include hydrogen turbine for re-electrification. Assuming OCGT technology costs
+  SMR: true  #Add option for transforming natural gas into hydrogen and CO2 using Steam Methane Reforming (SMR)
+  SMR_cc: true
+  regional_oil_demand: true  #Spatially resolve oil demand. Set to true if regional CO2 constraints needed.
+  regional_coal_demand: false
+  regional_co2_sequestration_potential:  #Add option for regionally-resolved geological carbon dioxide sequestration potentials based on CO2StoP.
+    enable: false
+    attribute:
+    - conservative estimate Mt
+    - conservative estimate GAS Mt
+    - conservative estimate OIL Mt
+    - conservative estimate aquifer Mt
+    include_onshore: true
+    min_size: 3 #Any sites with lower potential than this value will be excluded
+    max_size: 25 #The maximum sequestration potential for any one site.
+    years_of_storage: 25
+  co2_sequestration_potential: #The potential of sequestering CO2 in Europe per year and investment period
+    2020: 0
+    2025: 0
+    2030: 50
+    2035: 100
+    2040: 200
+    2045: 200
+    2050: 0
+  co2_sequestration_cost: 10  #EUR/tCO2 for transport and sequestration of CO2
+  co2_sequestration_lifetime: 50  #The lifetime of a CO2 sequestration site
+  cc_fraction: 0.9 #The default fraction of CO2 captured with post-combustion capture
+  hydrogen_underground_storage: true  #Add options for storing hydrogen underground. Storage potential depends regionally.
+  hydrogen_underground_storage_locations:
+    # - onshore  # more than 50 km from sea
+  - nearshore    # within 50 km of sea
+    # - offshore
+  methanol: #Add methanol as carrrier and add enabled methnol technologies
+    regional_methanol_demand: true  #Spatially resolve methanol demand. Set to true if regional CO2 constraints needed.
+    transport: true
+    transport_cost: 0.027 # from tom in discord chat 10€/MWh/1000km # assuming 0.15€/ton-km and 19.7MJ/kg -> 22.2*1000/3600 = 5.47 MWh/t -> 0.15/5.47 = 0.027 €/MWh/km
+    methanol_reforming: true
+    methanol_reforming_cc: true
+    methanol_to_kerosene: true
+    methanol_to_olefins: true
+    methanol_to_power:
+      ccgt: true   #Add combined cycle gas turbine (CCGT) using methanol
+      ccgt_cc: true
+      ocgt: true  #Add open cycle gas turbine (OCGT) using methanol
+      allam: true  #Add Allam cycle gas power plants using methanol
+    biomass_to_methanol: true
+    biomass_to_methanol_cc: true
+    e_biomethanol: true
+  H2_network: false
+  H2_retrofit: false  # if set to True existing gas pipes can be retrofitted to H2 pipes
+  # according to hydrogen backbone strategy (April, 2020) p.15
+  # https://gasforclimate2050.eu/wp-content/uploads/2020/07/2020_European-Hydrogen-Backbone_Report.pdf
+  # 60% of original natural gas capacity could be used in cost-optimal case as H2 capacity
+  biogas_to_methanol: true
+  e_biogas_methanol: true
+  e_biofuels_cost_factor: 1.0  #The cost factor for e-biofuels investment costs
+  biogas_transport_cost: 0.7 # €/MWh/km For biogas distribution via pipelines, costs are around 7 €/MWh for a 10 km distance.  doi:10.1080/17597269.2024.2318515.
+  electrobiofuels: true
+  e_bioSNG: true
+  
+  EU_liquid_fuel_policy: false # whether to consider the EU liquid fuel policy for aviation
+  oil_cracking: true
+  co2_spatial: false  #Add option to spatially resolve carrier representing stored carbon dioxide. 
+  #This allows for more detailed modelling of CCUTS, e.g. regarding the capturing of industrial process emissions, 
+  #usage as feedstock for electrofuels, transport of carbon dioxide, and geological sequestration sites.
+  co2_network: false     #Add option for planning a new carbon dioxide transmission network
+  co2_network_cost_factor: 1 #The cost factor for the capital cost of the carbon dioxide transmission network
+  solid_biomass_transport_cost: true
+  ammonia: "regional"  # can be false (no NH3 carrier), true (copperplated NH3), "regional" (regionalised NH3 without network)
+  min_part_load_fischer_tropsch: 0.5  #The minimum unit dispatch (p_min_pu) for the Fischer-Tropsch process
+  min_part_load_methanolisation: 0.3 #The minimum unit dispatch (p_min_pu) for the methanolisation process
+  min_part_load_methanation: 0.3
+  use_fischer_tropsch_waste_heat: 0.25 #Add option for using waste heat of Fischer Tropsch in district heating networks
+  use_haber_bosch_waste_heat: 0.25
+  use_methanolisation_waste_heat: 0.25
+  use_methanation_waste_heat: 0.25
+  use_fuel_cell_waste_heat: 0.25
+  use_electrolysis_waste_heat: 0.25
+  use_biofuel_waste_heat: 0.25
+  use_biosng_waste_heat: 0.25
+  electricity_transmission_grid: true
+  electricity_distribution_grid: true
+  electricity_grid_connection: true
+  transmission_efficiency: #Section to specify transmission losses or compression energy demands of bidirectional links.
+    enable:
+    - DC
+    - H2 pipeline
+    - gas pipeline
+    - electricity distribution grid
+    DC:
+      efficiency_static: 0.98  #Length-independent transmission efficiency.
+      efficiency_per_1000km: 0.977  #Length-dependent transmission efficiency 
+    H2 pipeline:
+      efficiency_per_1000km: 1 # 0.982
+      compression_per_1000km: 0.018 #electricity demand for compression ($eta cdot text{length}$) 
+    gas pipeline:
+      efficiency_per_1000km: 1 #0.977
+      compression_per_1000km: 0.01
+    electricity distribution grid:
+      efficiency_static: 0.97
+  
+  gas_network: true #Add existing natural gas infrastructure, incl. LNG terminals, production and entry-points.
+                    #When activated, all the gas demands are regionally disaggregated as well.
+  H2_retrofit_capacity_per_CH4: 0.6  #The ratio for H2 capacity per original CH4 capacity of retrofitted pipelines. European Hydrogen Backbone (April, 2020) p.15 
+  gas_network_connectivity_upgrade: 1 #The number of desired edge connectivity (k) in the length-weighted k-edge augmentation algorithm used for the gas network
+  gas_distribution_grid: true
+  gas_distribution_grid_cost_factor: 1.0   #multiplies cost in data/costs.csv
+  biomass_spatial: true  #Add option for resolving biomass demand regionally
+  biomass_transport: true  #Add option for transporting solid biomass between nodes
+  biomass_transport_costs_file: "resources/biomass_transport_costs.csv"
+  biogas_upgrading_cc: true
+  conventional_generation:  #a more detailed description of conventional carriers to detemine fuel consumption
+    OCGT: gas
+    CCGT: gas
+    coal: coal
+    oil: oil
+    lignite: lignite
+    nuclear: uranium
+  # ---------------------------------------------------------------------------
+  # Water-resource modelling (research extension)
+  # ---------------------------------------------------------------------------
+  # `enable: true` builds per-node water buses and attaches water ports to the
+  # new-build technologies listed below.
+  #
+  # Two quantities are tracked separately (see Macknick et al. 2012, NREL/TP-
+  # 6A20-50900, "Operational water consumption and withdrawal factors for
+  # electricity generating technologies" for the standard reference values):
+  #
+  #   * withdrawal   : total water abstracted from the source (river/lake/
+  #                    groundwater). Port = bus5, efficiency5 = -withdrawal.
+  #   * consumption  : water lost to the basin (evaporation, not returned),
+  #                    i.e. withdrawal minus return flow. Port = bus6,
+  #                    efficiency6 = -consumption.
+  #
+  # Consumption is the quantity that should be constrained in scarcity studies;
+  # withdrawal is tracked because it drives environmental-flow / licensing
+  # concerns and the once-through vs wet-tower trade-off.
+  #
+  # ***** UNIT CONVENTION (IMPORTANT) *****
+  # All intensities in `withdrawal` and `consumption` below are given per MWh of
+  # the Link's **bus1 OUTPUT** -- i.e. the convention used by the literature
+  # (Macknick et al. 2012, NREL/TP-6A20-50900). This keeps the numbers directly
+  # comparable with published values, e.g. "CCGT wet tower = 1.0 m3/MWh_el".
+  #
+  # The code converts them to PyPSA's basis at attach time. PyPSA anchors a
+  # Link's variable `p` to its bus0 (input) side, and the water ports multiply
+  # `p`, so `efficiencyN` must be water per MWh of bus0. The conversion is a
+  # MULTIPLICATION by the Link's bus1 efficiency:
+  #
+  #     water[m^3/MWh_input] = intensity[m^3/MWh_output] * efficiency1
+  #
+  # (1 MWh of input yields `efficiency1` MWh of output, so the water associated
+  # with one input MWh is proportionally less.) Links whose bus1 efficiency is
+  # not positive (e.g. DAC, whose second port is a heat sink) fall back to the
+  # input basis unchanged.
+  #
+  # Source abbreviations:
+  #   M12 = Macknick et al. 2012 (NREL/TP-6A20-50900)
+  #   M22 = Macknick/DOE updated figures  (via DOE/NETL water-energy nexus)
+  #   EIA = EIA 2014 "Water consumption for power generation"
+  #   IEA = IEA water-energy nexus 2016
+  #   UOW = Our World in Data / EU-27 cross-check: power-sector water
+  #         CONSUMPTION in the EU-27 (2011) was gas 0.53 + coal 1.54 +
+  #         nuclear 2.44 = ~4.5 km3/yr (excl. hydro). Useful order-of-magnitude
+  #         validation for the national totals.
+  # Reference efficiencies used for the "m3/MWh_el" figures below are the
+  # default technology-data values: OCGT 0.42, CCGT 0.59, coal 0.36, oil 0.35,
+  # lignite 0.33, nuclear 0.33.
+  water:
+    # Master switch for the water extension.
+    #   enable: false              -> inert (identical to a plain PyPSA-Eur run)
+    #   enable: true, avail: false -> track water only ("what would we use?")
+    #   enable: true, avail: true  -> track AND cap water (scarcity scenarios)
+    enable: true
+    # Cost of water supply [EUR/m^3]. Bookkeeping only: it prices the water-bus
+    # slack so shadow prices are expressible, it is NOT a scarcity price.
+    supply_cost: 0.5
+    # Industrial process emissions are nodalised BY DEFAULT OFF so the CO2
+    # system keeps its upstream single-EU-bus layout. Turning this on splits
+    # `process emissions` into one bus per node, which matters for WATER because
+    # carbon capture draws on the bus holding the CO2 it captures: with one EU
+    # bus, ~130 Mm3/yr of industrial-capture water is attributed to the
+    # synthetic EU water node, whose constraint never binds (its availability is
+    # the mean of the 39 nodal ones).
+    #
+    # CO2 pooling is NOT affected: capture still delivers to `co2 stored` and
+    # venting still goes to `co2 atmosphere`, so the CO2 network, the national
+    # CO2 cap and the sequestration cap are unchanged. Only the attribution of
+    # emissions AND their capture water changes.
+    #
+    # `sector.co2_spatial` / `sector.co2_network` also imply this (they nodalise
+    # the whole CO2 system instead), and then this switch is redundant.
+    spatialise_process_emissions_cc: true
+    # ------------------------------------------------------------------
+    # withdrawal [m3 / MWh of bus1 OUTPUT] -- the literature convention.
+    # ------------------------------------------------------------------
+    withdrawal:
+      # Nuclear / natural gas from NREL/Macknick (gal/MWh x 0.00378541),
+      # cooling = TOWER. Values in brackets are the reported min-max.
+      #   nuclear, tower generic : 1101 [800-2600]   -> 4.167736
+      #   NG, tower, CCGT        :  255 [150-283]    -> 0.965280
+      #   NG, tower, steam (CHP) : 1203 [950-1460]   -> 4.553848
+      nuclear: 4.167736
+      CCGT: 0.965280
+      "urban central gas CHP": 4.553848
+      "urban central gas CHP CC": 4.553848   # + capture water, per tCO2; see CC note
+      # coal / oil / lignite / OCGT: absent from the NREL table -> previous
+      # estimates, UNSOURCED. Replace or remove before publication.
+      coal: 2.5        # [UNSOURCED]
+      oil: 2.0         # [UNSOURCED]
+      lignite: 2.6     # [UNSOURCED]
+      OCGT: 0.4        # [UNSOURCED] simple cycle, ~air-cooled, dispatches ~0
+      # CC note: a "<tech> CC" key repeats its non-CC twin's value on purpose.
+      # It covers the TURBINE / PROCESS cooling only; the capture island is
+      # added separately per tCO2 in `carbon_capture`, so the two ADD UP.
+      # methanol-fired turbines deliberately omitted (no citable source); the
+      # Allam cycle is kept but its value is an unsourced order-of-magnitude
+      # assumption -- remove if no source can be found.
+      "allam methanol": 0.3        # [ASSUMPTION - no source]
+      # --- hydrogen (per MWh of H2 OUTPUT; H2 = 120 MJ/kg LHV = 33.3333 MWh/t,
+      # the basis for the L/kg figures below; the model's electrolysis
+      # efficiency 0.6532 is an LHV efficiency, i.e. ~51 kWh/kg H2) ---------
+      # 30 L H2O/kg H2 (Nature Sustainability s41893-026-01771-5, ref 58).
+      # Plant-level (process + cooling), a much wider boundary than the ~18
+      # L/kg stoichiometric uptake used previously.
+      "H2 Electrolysis": 0.900   # 30 L/kg
+      # 20 L H2O/kg H2; unchanged, no new evidence for the fossil route.
+      "SMR": 0.60
+      "SMR CC": 0.60     # + capture water, per tCO2; see CC note
+      # 44.4 L H2O/kg H2
+      "solid biomass to hydrogen": 1.332
+      # --- synthesis ------------------------------------------------------
+      # Fischer-Tropsch and Sabatier are NET WATER PRODUCERS:
+      #   FT      : n CO + (2n+1) H2 -> CnH(2n+2) + n H2O
+      #   Sabatier: CO2 + 4 H2 -> CH4 + 2 H2O
+      # 0 is a FLOOR, not a credit: the model cannot return the co-produced
+      # water to the basin. A water-source port would be the refinement.
+      "Fischer-Tropsch": 0.0
+      "Fischer-Tropsch 2": 0.0
+      "Sabatier": 0.0
+      # e-methanol: 2.67-2.94 m3/t / 5.54 MWh/t -> 0.481949 / 0.506318 /
+      # 0.530686. "methanolisation 2" is the same plant on the `green methanol`
+      # bus; it must carry the SAME value or the twins diverge.
+      "methanolisation": 0.506318
+      "methanolisation 2": 0.506318
+      "Haber-Bosch": 0.3          # m3/MWh_NH3, synthesis cooling
+      # biomass gasification -> methanol: 5.88 t H2O/t methanol / 5.54 MWh/t
+      # -> 1.061372
+      "biogas to methanol": 1.061372
+      "biogas to methanol 2": 1.061372
+      "biogas to methanol CC": 1.061372    # + capture water, per tCO2
+      "biogas to methanol CC 2": 1.061372  # + capture water, per tCO2
+      "biomass-to-methanol": 1.061372
+      "biomass-to-methanol 2": 1.061372
+      # biomass gasification -> liquid: 1.59-1.66 m3/t / 12.4822 MWh/t (oil
+      # basis, 44.9 MJ/kg HHV) -> 0.127381 / 0.130185 / 0.132989
+      "biomass to liquid": 0.130185
+      "biomass to liquid 2": 0.130185
+      "biomass to liquid CC": 0.130185    # + capture water, per tCO2
+      # Direct air capture: aqueous sorbent ~1-7 m3/tCO2.
+      # S1364032120307978 gives 4.01 [2.00-6.83] m3/tCO2.
+      DAC: 4.01
+    # ------------------------------------------------------------------
+    # consumption [m3 / MWh of bus1 OUTPUT] -- water lost to the basin
+    # (withdrawal minus return flow).
+    # ------------------------------------------------------------------
+    consumption:
+      # NREL/Macknick TOWER values (gal/MWh x 0.00378541):
+      #   nuclear, tower generic : 672 [581-845]   -> 2.543796
+      #   NG, tower, CCGT        : 205 [130-300]   -> 0.776009
+      #   NG, tower, steam (CHP) : 826 [662-1170]  -> 3.126749
+      # NOTE the once-through boundary: it WITHDRAWS ~26x more but CONSUMES
+      # ~2.5x LESS than a tower plant (269 vs 672 gal/MWh). The tower value is
+      # used because it is the water-CONSUMING regime, hence the conservative
+      # choice for a consumption cap. The once-through row is recorded under
+      # `renewables.nuclear_once_through` for reference/sensitivity.
+      nuclear: 2.543796
+      CCGT: 0.776009
+      "urban central gas CHP": 3.126749
+      # CC twin = same turbine cooling; + capture water, per tCO2 (see CC note).
+      "urban central gas CHP CC": 3.126749
+      # coal / oil / lignite / OCGT / allam: not in the NREL table (UNSOURCED).
+      coal: 2.0
+      oil: 1.6
+      lignite: 2.1
+      OCGT: 0.2
+      "allam methanol": 0.2        # [ASSUMPTION - no source]
+      # 15 L H2O/kg H2 (Nature Sustainability ref 25). The two sources differ
+      # on the RETURN-FLOW share, not the gross abstraction: Nature implies 50%
+      # returned (30-15), the plant-level estimate 40% (28.95-17.5). Both are
+      # carried in the sensitivity band.
+      "H2 Electrolysis": 0.450
+      # 17.5 L H2O/kg H2; unchanged.
+      "SMR": 0.525
+      "SMR CC": 0.525    # + capture water, per tCO2
+      "solid biomass to hydrogen": 1.332   # 44.4 L H2O/kg H2
+      # FT and Sabatier are net water PRODUCERS; 0 is a floor, not a credit.
+      "Fischer-Tropsch": 0.0
+      "Fischer-Tropsch 2": 0.0
+      "Sabatier": 0.0
+      # e-methanol: same 2.67-2.94 m3/t as withdrawal (no return flow modelled)
+      "methanolisation": 0.506318
+      "methanolisation 2": 0.506318
+      "Haber-Bosch": 0.25
+      # biomass -> methanol: 5.88 t H2O/t, same as withdrawal
+      "biogas to methanol": 1.061372
+      "biogas to methanol 2": 1.061372
+      "biogas to methanol CC": 1.061372    # + capture water, per tCO2
+      "biogas to methanol CC 2": 1.061372  # + capture water, per tCO2
+      "biomass-to-methanol": 1.061372
+      "biomass-to-methanol 2": 1.061372
+      # biomass -> liquid: 1.59-1.66 m3/t -> 0.130185
+      "biomass to liquid": 0.130185
+      "biomass to liquid 2": 0.130185
+      "biomass to liquid CC": 0.130185    # + capture water, per tCO2
+      DAC: 4.01
+
+    # ------------------------------------------------------------------
+    # RENEWABLE technologies (same NREL/Macknick source). OFF BY DEFAULT.
+    # The hydropower factor (4491 [1425-18000] gal/MWh, in-stream & reservoir)
+    # is RESERVOIR EVAPORATION: an area-based surface flux apportioned to
+    # generation, NOT a cooling abstraction, so it is a boundary mismatch for a
+    # per-node cooling-water cap. It is also enormous -- at the median it would
+    # add 2872 (run-of-river) + 5749 (dam) = 8621 Mm3/yr, ~6.7x the whole
+    # current demand, concentrated in the Nordic/Alpine nodes where the caps are
+    # already tightest, and would very likely make the LP infeasible.
+    # Keep it OUT of the cap and discuss it separately as a water FOOTPRINT.
+    # geothermal: no such carrier exists in this run
+    #   (sector.enhanced_geothermal.enable = false).
+    # biopower: the biomass CHP already carries a steam-cycle coefficient under
+    #   `fuel_input_based`; applying both would double count.
+    # ------------------------------------------------------------------
+    renewables:
+      enable_renewables: false
+      # consumption only -- the source reports no withdrawal for these rows.
+      consumption:
+        "ror": 17.000276           # reservoir evaporation
+        "hydro": 17.000276
+        "geothermal": 0.056781
+        "biopower steam": 2.093332
+        "biogas power": 0.889571
+      # once-through nuclear, for reference/sensitivity only:
+      nuclear_once_through: {withdrawal: 167.882934, consumption: 1.018275}
+    # ------------------------------------------------------------------
+    # Fuel-input-based technologies [m3 / MWh of bus1 OUTPUT]: biomass CHP and
+    # waste CHP behave like coal steam cycles.
+    fuel_input_based:
+      withdrawal:
+        "urban central solid biomass CHP": 2.4
+        "urban central solid biomass CHP CC": 2.4  # + capture water, per tCO2
+        "biomass boiler": 0.0
+        "waste CHP": 2.4        # MSW steam cycle, similar to coal
+        "waste CHP CC": 2.4     # + capture water, per tCO2
+      consumption:
+        "urban central solid biomass CHP": 1.9
+        "urban central solid biomass CHP CC": 1.9  # + capture water, per tCO2
+        "biomass boiler": 0.0
+        "waste CHP": 1.9
+        "waste CHP CC": 1.9     # + capture water, per tCO2
+    # ------------------------------------------------------------------
+    # Carbon-capture water, charged PER TONNE OF CO2 CAPTURED rather than
+    # folded into each technology's coefficient. This is the SECOND HALF of the
+    # CC convention: the "<tech> CC" keys above cover the turbine / process
+    # cooling only, and this block adds the capture island on top, so the two
+    # ADD UP. A CC key equal to its non-CC twin is therefore intentional and the
+    # capture water is not missing.
+    # Charging per tCO2 means the demand is paid only when the model CHOOSES to
+    # capture, and scales with the capture rate across the whole CC fleet.
+    # The `co2 stored` port is located by bus CARRIER (its index differs per
+    # technology: 2, 3 or 4) and must have a POSITIVE efficiency; that sign test
+    # is what excludes CO2 *users* (Fischer-Tropsch, Sabatier, methanolisation).
+    #
+    # Post-combustion amine literature [per tCO2]:
+    #   withdrawal  ~1.5-2.5  (cooling + makeup)
+    #   consumption ~0.8-1.5  (stripper-condenser evaporation)
+    # Keep consumption <= withdrawal.
+    carbon_capture:
+      enable: true
+      intensity:
+        withdrawal: 1.8
+        consumption: 1.0
+      # Excluded from the per-tCO2 charge:
+      #   DAC          -> is itself the capture unit; already has its own
+      #                   m3/tCO2 coefficient in `withdrawal`/`consumption`.
+      #   allam methanol -> CO2 capture is INHERENT to the oxyfuel cycle (the
+      #                   working fluid is CO2), not a separable add-on.
+      exclude_carriers:
+        - DAC
+        - allam methanol
+      # Optional per-carrier overrides of `intensity` (shallow-merged; keys must
+      # be model carriers), e.g.
+      #   by_carrier:
+      #     "urban central gas CHP CC": {withdrawal: 0.9, consumption: 0.6}
+      by_carrier: {}
+
+    # ------------------------------------------------------------------
+    # Existing (fixed-capacity) plants are single-bus Generators with no water
+    # port, so they are tracked post-hoc. Intensities are per MWh_el directly
+    # (Generator p is already electric output -- no efficiency conversion).
+    existing_generators:
+      nuclear:
+        # Same NREL/Macknick tower values as the nuclear Link.
+        withdrawal: 4.167736
+        consumption: 2.543796
+    # ------------------------------------------------------------------
+    # Solar-PV operational water (panel cleaning). PV is a single-bus Generator,
+    # so its demand is added directly to the monthly constraint in
+    # `custom_extra_functionality`, per MWh of PV GENERATED.
+    #
+    # SOURCE: peer-reviewed harmonisation of the PV water literature, per life
+    # -cycle stage [gal/MWh -> m3/MWh]. The OPERATIONS row (median 8.6, min
+    # 4.00, max 13.0) gives 0.0326 / 0.0151 / 0.0492 m3/MWh_el.
+    # BOUNDARY CAVEAT: that row is a life-cycle-inventory aggregate (washing
+    # plus staff, replacement, auxiliary power), whereas the thermal entries are
+    # direct operational withdrawals. withdrawal == consumption, which is
+    # plausible because most cleaning water evaporates or infiltrates on site.
+    # One-off construction (0.0178) + dismantling (0.0010) m3/MWh amortise to
+    # ~0.0006 m3/MWh_el/yr (<2%) and are excluded by default; see
+    # `include_construction_dismantling`.
+    pv_cleaning:
+      enable: true
+      # withdrawal == consumption in the source, so no return flow is modelled.
+      withdraw_share: 1.0
+      consumption_share: 1.0
+      # Base intensity = literature OPERATIONS median, before the country
+      # factor. COUNTRY FACTORS (1.00 = global median) scale it by expected
+      # soiling/washing intensity, because the source reports one global figure
+      # while European washing frequency spans roughly an order of magnitude
+      # (few washes in the north, 10-30/yr in the south). The PRODUCT stays
+      # inside the reported 0.0151-0.0492 m3/MWh_el range.
+      base_intensity: 0.032555
+      country_factor:          # unitless, 1.00 = global median
+        default: 1.00          # temperate Europe
+        ES: 1.5116              # -> 13.0 gal/MWh, at the reported maximum
+        MT: 1.5116
+        CY: 1.5116
+        GR: 1.5116
+        PT: 1.3837              # -> 11.9 gal/MWh
+        AL: 1.3837
+        MK: 1.3837
+        IT: 1.2907              # -> 11.1 gal/MWh
+        XK: 1.2907
+        ME: 1.3256
+        HR: 1.1977              # -> 10.3 gal/MWh
+        BG: 1.1977
+        RO: 1.1977
+        RS: 1.1977
+        BA: 1.1977
+        SI: 1.1047
+        HU: 1.0698
+      # Amortise and add the one-off construction + dismantling water.
+      include_construction_dismantling: false
+      lifetime: 30             # years, used only when the switch above is true
+      carriers: ["solar", "solar-hsat", "solar rooftop"]
+    # ------------------------------------------------------------------
+    # Monthly water availability constraint.
+    # Caps the per-node monthly water use at the volume produced by the
+    # `build_water_potentials` rule (resources/water_potentials_s_{clusters}_
+    # {planning_horizons}.csv; index = node, columns = month 1..12, m^3/month).
+    # The build is node-count agnostic (derived from the regions file), and the
+    # constraint sums over snapshots grouped by month, so it adapts to any
+    # `clustering.temporal.resolution_sector` and any `{clusters}`.
+    # ------------------------------------------------------------------
+
+    availability:
+      # Enforce the monthly per-node cap. Requires `water.enable: true`.
+      # Set false to keep tracking without any limit (the counterfactual
+      # baseline for `scripts/water_scenario_analysis.py`).
+      enable: true
+      potential_file: "resources/water_potentials_s_{clusters}_{planning_horizons}.csv"
+      # ---- WHICH QUANTITY IS CAPPED (independent switches) ----------------
+      # withdrawal and consumption are separate water buses and each can be
+      # capped alone. Both use the SAME monthly volume as their limit, so the
+      # only difference between them is which intensity is larger:
+      #
+      #   withdrawal > consumption for every technology (the gap is the return
+      #   flow), so capping BOTH makes WITHDRAWAL the binding one. Turning
+      #   withdrawal off hands the binding role to consumption -- a genuinely
+      #   different physical story:
+      #     consumption -> water lost to the basin (evaporation); the
+      #                    scarcity / ecological limit.
+      #     withdrawal  -> water abstracted and mostly RETURNED; a permitting /
+      #                    environmental-flow limit, not basin depletion.
+      #
+      # Generate all three combinations with:
+      #   python scripts/water_sensitivity.py config/config_water.yaml \
+      #       --generate -o config/water_sensitivity --constraint-modes
+      # (consumption_only / withdrawal_only / both). With both switches false
+      # the machinery is inert and a warning is logged at solve time.
+      constrain_withdrawal: true
+      constrain_consumption: true
+      # Persist the dual of every binding monthly constraint into
+      # `n.global_constraints` as a `water_<quantity>_limit_m<month>_<bus>` row
+      # (mu in EUR/m^3, negative for a binding '<=' cap). PyPSA can only store a
+      # scalar dual this way. Read with scripts/water_shadow_prices.py.
+      shadow_prices: true
+      # --- data source -----------------------------------------------------
+      # 'era5_aqueduct': ERA5 runoff for the absolute level and monthly shape
+      #   (local runoff, so no upstream double counting), scaled by the
+      #   Aqueduct 4.0 climate-change factor (relative only -- Aqueduct 'ba' is
+      #   transit water and cannot be summed over nested sub-basins).
+      # 'synthetic': placeholder, do not publish.
+      data_source: era5_aqueduct
+      aqueduct_file: "data/Aqueduct40_waterrisk_download_Y2023M07D05/CVS/Aqueduct40_future_annual_y2023m07d05.csv"
+      hybas_file: "data/hybas_eu_lev01-12_v1c/hybas_eu_lev{level:02d}_v1c.shp"
+      hybas_level: 6
+      # Aqueduct scenario (WRI data dictionary): bau = SSP3-RCP7.0,
+      # opt = SSP1-RCP2.6, pes = SSP5-RCP8.5; years 30/50/80.
+      #
+      # Baseline is `opt50`: the energy scenarios are net-zero in 2050, and
+      # `opt` (SSP1-RCP2.6) is the consistent socio-economic/climate pathway.
+      # `bau50`/`pes50` are deliberately NOT used -- pairing a net-zero energy
+      # system with a high-emission climate pathway is internally inconsistent.
+      # Note the climate factor is small either way (2050/2030 ratio: median
+      # 1.02, p10 0.84, p90 1.21), so it is held fixed rather than scanned.
+      scenario: opt50
+      reference_scenario: bau30
+      ba_max_cm_per_year: 2000     # drop implausible outlet-sub-basin fluxes
+      # --- freshwater accounting -------------------------------------------
+      # Environmental-flow reserve: fraction of runoff that must stay in-stream
+      # (EU WFD, navigation). 0.50 -> only half may be abstracted at all.
+      #
+      # This is the single biggest lever on the whole constraint: availability
+      # is LINEAR in (1 - EF), so 0.50 vs 0.70 changes the resource by 5/3.
+      # Baseline 0.50, sensitivity 0.30 / 0.70, via
+      #   python scripts/water_sensitivity.py config/config_water.yaml \
+      #       --availability --avail-group both
+      # (the EF value is baked into the potentials CSV, NOT resolved at run
+      # time, so each variant needs its own run.prefix).
+      environmental_flow_share: 0.50
+      # Other-sector competition: the share of the renewable resource ALREADY
+      # claimed by agriculture, households and industry. Aqueduct provides two
+      # monthly fields and they measure different things:
+      #   bws = withdrawal  / available  (gross abstraction share)
+      #   bwd = consumption / available  (net depletion share)
+      # Since the model caps BOTH quantities separately, each cap is compared
+      # against the field built from the SAME quantity, so the two sides of the
+      # inequality describe the same thing:
+      #   withdrawal  cap -> bws
+      #   consumption cap -> bwd
+      # `bws` >= `bwd` always (withdrawal >= consumption), so the withdrawal
+      # limit is the more conservative of the two.
+      #
+      # A plain string (e.g. `bws`) is also accepted and forces that field for
+      # BOTH quantities, which is useful for a deliberate conservative run.
+      include_other_sector_demand: true
+      competition_field:
+        withdrawal: bws
+        consumption: bwd
+      aqueduct_monthly_file: "data/Aqueduct40_waterrisk_download_Y2023M07D05/CVS/Aqueduct40_baseline_monthly_y2023m07d05.csv"
+      # Cap on the remaining water the energy sector may take; 1.0 = everything
+      # not needed in-stream and not claimed by others. Kept at 1.0 and NOT
+      # scanned: `bws`/`bwd` already quantify what other sectors claim, so a
+      # second discount here would double count. Any energy-internal allocation
+      # is exactly what the model solves for.
+      energy_sector_share: 1.0
+      # Also build an EU-level water bus for technologies sitting on the EU bus.
+      include_eu_bus: true
+      # Fall back to a synthetic placeholder if the potentials file is missing.
+      synthetic_fallback: true
+
+    # ------------------------------------------------------------------
+    # PARAMETER-UNCERTAINTY / SENSITIVITY ANALYSIS for the intensities above.
+    #
+    # Every coefficient above is a point estimate; each carries a real range
+    # (cooling system, plant vintage, load factor, climate). `level` selects
+    # which value is used to BUILD the network:
+    #   low / average / high, where `average` reproduces the tables EXACTLY.
+    # Entries with no explicit range under `ranges` fall back to a uniform
+    # +/-`magnitude` perturbation.
+    #
+    #   python scripts/water_sensitivity.py config/config_water.yaml            # show
+    #   python scripts/water_sensitivity.py config/config_water.yaml \
+    #       --generate -o config/water_sensitivity                             # emit configs
+    #   python scripts/water_sensitivity_compare.py low=... average=... high=...
+    # ------------------------------------------------------------------
+    sensitivity:
+      level: average          # low | average | high
+      magnitude: 0.30         # fallback band when no explicit range is given
+      ranges:
+        # ---- thermal power: NREL bands (gal/MWh x 0.00378541), tower rows.
+        # Nuclear once-through consumption (269, 100-400 gal/MWh -> 1.018275) is
+        # a separate regime, see `renewables.nuclear_once_through`.
+        CCGT:               {withdrawal: {low: 0.567812, average: 0.965280, high: 1.071271},
+                             consumption: {low: 0.492103, average: 0.776009, high: 1.135623}}
+        OCGT:               {withdrawal: {low: 0.2, average: 0.4, high: 0.7},
+                             consumption: {low: 0.1, average: 0.2, high: 0.4}}
+        coal:               {withdrawal: {low: 1.5, average: 2.5, high: 4.0},
+                             consumption: {low: 1.2, average: 2.0, high: 3.2}}
+        lignite:            {withdrawal: {low: 1.6, average: 2.6, high: 4.2},
+                             consumption: {low: 1.3, average: 2.1, high: 3.4}}
+        oil:                {withdrawal: {low: 1.2, average: 2.0, high: 3.2},
+                             consumption: {low: 1.0, average: 1.6, high: 2.6}}
+        nuclear:            {withdrawal: {low: 3.028328, average: 4.167736, high: 9.842066},
+                             consumption: {low: 2.199323, average: 2.543796, high: 3.198671}}
+        # gas steam turbine / CHP
+        "urban central gas CHP": {
+                             withdrawal: {low: 3.596140, average: 4.553848, high: 5.526699},
+                             consumption: {low: 2.505941, average: 3.126749, high: 4.428930}}
+        "urban central gas CHP CC": {
+                             withdrawal: {low: 3.596140, average: 4.553848, high: 5.526699},
+                             consumption: {low: 2.505941, average: 3.126749, high: 4.428930}}
+        # ---- hydrogen / synthesis (H2 = 33.3333 MWh/t, see the tables above)
+        # Electrolysis bands are SOURCE-DERIVED, not a uniform placeholder:
+        # withdrawal 25.7-32.2 L/kg with the midpoint at the citable 30.0 L/kg;
+        # consumption spans the sources' disagreement on return flow
+        # (Nature 15 L/kg = 50% returned vs 17.5 L/kg = 40% returned).
+        "H2 Electrolysis":  {withdrawal: {low: 0.771, average: 0.900, high: 0.966},
+                             consumption: {low: 0.450, average: 0.450, high: 0.525}}
+        SMR:                {withdrawal: {low: 0.60, average: 0.60, high: 0.60},
+                             consumption: {low: 0.525, average: 0.525, high: 0.525}}
+        "SMR CC":           {withdrawal: {low: 0.60, average: 0.60, high: 0.60},
+                             consumption: {low: 0.525, average: 0.525, high: 0.525}}
+        "solid biomass to hydrogen": {
+                             withdrawal: {low: 1.332, average: 1.332, high: 1.332},
+                             consumption: {low: 1.332, average: 1.332, high: 1.332}}
+        # net water producers -> fixed at 0
+        "Fischer-Tropsch":  {withdrawal: {low: 0.0, average: 0.0, high: 0.0},
+                             consumption: {low: 0.0, average: 0.0, high: 0.0}}
+        "Sabatier":         {withdrawal: {low: 0.0, average: 0.0, high: 0.0},
+                             consumption: {low: 0.0, average: 0.0, high: 0.0}}
+        # e-methanol: 2.67 / 2.805 / 2.94 m3 per tonne (5.54 MWh/t)
+        "methanolisation":  {withdrawal: {low: 0.481949, average: 0.506318, high: 0.530686},
+                             consumption: {low: 0.481949, average: 0.506318, high: 0.530686}}
+        "methanolisation 2": {withdrawal: {low: 0.481949, average: 0.506318, high: 0.530686},
+                             consumption: {low: 0.481949, average: 0.506318, high: 0.530686}}
+        # biomass -> liquid: 1.59 / 1.625 / 1.66 m3/t (12.4822 MWh/t)
+        "biomass to liquid": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
+                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
+        "biomass to liquid 2": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
+                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
+        "biomass to liquid CC": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
+                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
+        "Haber-Bosch":      {withdrawal: {low: 0.2, average: 0.3, high: 0.5},
+                             consumption: {low: 0.15, average: 0.25, high: 0.4}}
+        # DAC: aqueous sorbent ~2.0-6.8 m3/tCO2
+        DAC:                {withdrawal: {low: 2.00, average: 4.01, high: 6.83},
+                             consumption: {low: 2.00, average: 4.01, high: 6.83}}
+      # carbon capture, per tCO2 captured
+      carbon_capture:
+        withdrawal:  {low: 1.5, average: 1.8, high: 2.5}
+        consumption: {low: 0.8, average: 1.0, high: 1.5}
+      # PV cleaning: literature OPERATIONS min / median / max (gal/MWh)
+      pv_cleaning:
+        base_intensity: {low: 0.01514164, average: 0.032555, high: 0.04920905}
+      # existing fixed nuclear fleet (same NREL bands as the Link)
+      existing_generators:
+        nuclear:
+          withdrawal:  {low: 3.028328, average: 4.167736, high: 9.842066}
+          consumption: {low: 2.199323, average: 2.543796, high: 3.198671}
+
+  industry_t:  # heat supply industry
+    endogen: true  # if heat supply for industry should be enodgenously optimised
+    must_run: 0.8 # NB: industrial heat demand is in reality supplied at site by discrete plants
+    # which follow the local demand and therefore cannot be dispatched too much.
+    # Thus, p_min_pu is set to must run to avoid too much dispatch behaviour. Improvements welcome!
+    # share of medium and high temperature for process heat based on EU27 Fig. 5 https://www.agora-industry.org/publications/direct-electrification-of-industrial-process-heat
+    # TODO: should be improved and split up by country and sector
+    share_medium: 0.42
+    share_high: 0.57
+    # Options in case of endogenous industry heat supply
+    low_T:
+      biomass: true
+      heat_pumps: true
+      electric_boiler: true
+      methane: true
+      #methanol: true
+    medium_T:
+      biomass: true
+      methane: true
+      #electric_boiler: true
+      #methanol: true
+      hydrogen: true
+    high_T:
+      hydrogen: true
+      methane: true  
+  biomass_to_liquid: true #Add option for transforming solid biomass into liquid fuel with the same properties as oil
+  biomass_to_liquid_cc: true
+  grey_methanol: true
+  blue_methanol: true
+  biosng: true #Add option for transforming solid biomass into synthesis gas with the same properties as natural gas
+  biosng_cc: true
+  bioH2: true #Add option for transforming solid biomass into hydrogen with carbon capture
+  municipal_solid_waste: true
+  limit_max_growth:
+    enable: false  #Add option to limit the maximum growth of a carrier
+    # allowing 30% larger than max historic growth
+    factor: 1.3
+    max_growth:  # unit GW/a
+      onwind: 16 # onshore max grow so far(2022) 16 GW in Europe https://www.iea.org/reports/renewables-2020/wind
+      solar: 28 # solar max grow so far 28 GW in Europe https://www.iea.org/reports/renewables-2020/solar-pv
+      offwind-ac: 35 # offshore max grow so far 3.5 GW in Europe https://windeurope.org/about-wind/statistics/offshore/european-offshore-wind-industry-key-trends-statistics-2019/
+      offwind-dc: 35
+    max_relative_growth: #The historic maximum relative growth of a carrier  *100%
+      onwind: 3
+      solar: 3
+      offwind-ac: 3
+      offwind-dc: 3
+  enhanced_geothermal:
+    enable: false
+    flexible: true
+    max_hours: 240
+    max_boost: 0.25
+    var_cf: true
+    sustainability_factor: 0.0025
+  solid_biomass_import:
+    enable: true
+    price: 54 #EUR/MWh
+    max_amount: 7000 # TWh
+    upstream_emissions_factor: .0 #.1 #share of solid biomass CO2 emissions at full combustion Upstream emissions of solid biomass imports
+  imports:
+    enable: false
+    limit: .inf
+    limit_sense: <=
+    price:
+      H2: 74
+      NH3: 97
+      methanol: 121
+      gas: 122
+      oil: 125
+
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#industry
+industry:
+  St_primary_fraction: #The fraction of steel produced via primary route versus secondary route (scrap+EAF). Current fraction is 0.6
+    2020: 0.6
+    2025: 0.55
+    2030: 0.5
+    2035: 0.45
+    2040: 0.4
+    2045: 0.35
+    2050: 0.3
+  DRI_fraction:
+    2020: 0
+    2025: 0
+    2030: 0.05
+    2035: 0.2
+    2040: 0.4
+    2045: 0.7
+    2050: 1
+  H2_DRI: 1.7 #The hydrogen consumption in Direct Reduced Iron (DRI) Mwh_H2 LHV/ton_Steel from 51kgH2/tSt in Vogl et al (2018)
+  elec_DRI: 0.322 # MWh/tSt  The electricity consumed in Direct Reduced Iron (DRI) shaft. From HYBRIT brochure
+  Al_primary_fraction: #The fraction of aluminium produced via the primary route versus scrap. Current fraction is 0.4
+    2020: 0.4
+    2025: 0.375
+    2030: 0.35
+    2035: 0.325
+    2040: 0.3
+    2045: 0.25
+    2050: 0.2
+  MWh_NH3_per_tNH3: 5.166  #The energy amount per ton of ammonia.
+  MWh_CH4_per_tNH3_SMR: 10.8 #The energy amount of methane needed to produce a ton of ammonia using steam methane reforming (SMR). 
+  MWh_elec_per_tNH3_SMR: 0.7 #  electricity
+  MWh_H2_per_tNH3_electrolysis: 5.93  #The energy amount of hydrogen needed to produce a ton of ammonia using Haber–Bosch process. 
+  MWh_elec_per_tNH3_electrolysis: 0.2473
+  MWh_NH3_per_MWh_H2_cracker: 1.46 # The energy amount of amonia needed to produce an energy amount hydrogen using ammonia cracker  https://github.com/euronion/trace/blob/44a5ff8401762edbef80eff9cfe5a47c8d3c8be4/data/efficiencies.csv
+  NH3_process_emissions: 24.5 #the emission of ammonia production from steam methane reforming (SMR). From UNFCCC for 2015 for EU28
+  petrochemical_process_emissions: 25.5 #Mt CO2/a  The emission of petrochemical production. From UNFCCC for 2015 for EU28
+  #HVC primary/recycling based on values used in Neumann et al https://doi.org/10.1016/j.joule.2023.06.016, linearly interpolated between 2020 and 2050
+  #2020 recycling rates based on Agora https://static.agora-energiewende.de/fileadmin/Projekte/2021/2021_02_EU_CEAP/A-EW_254_Mobilising-circular-economy_study_WEB.pdf
+  #fractions refer to the total primary HVC production in 2020
+  #assumes 6.7 Mtplastics produced from recycling in 2020
+  HVC_primary_fraction:
+    2020: 1.0
+    2025: 0.9
+    2030: 0.8
+    2035: 0.7
+    2040: 0.6
+    2045: 0.5
+    2050: 0.4
+  HVC_mechanical_recycling_fraction:
+    2020: 0.12
+    2025: 0.15
+    2030: 0.18
+    2035: 0.21
+    2040: 0.24
+    2045: 0.27
+    2050: 0.30
+  HVC_chemical_recycling_fraction:
+    2020: 0.0
+    2025: 0.0
+    2030: 0.04
+    2035: 0.08
+    2040: 0.12
+    2045: 0.16
+    2050: 0.20
+  HVC_environment_sequestration_fraction: 0. #The fraction of high value chemicals (HVC) put into landfill resulting in additional carbon sequestration. 
+  waste_to_energy: true #Switch to enable expansion of waste to energy CHPs for conversion of plastics. 
+  waste_to_energy_cc: true
+  sector_ratios_fraction_future: #The fraction of total progress in fuel and process switching achieved in the industry sector.
+    2020: 0.0
+    2025: 0.1
+    2030: 0.3
+    2035: 0.5
+    2040: 0.7
+    2045: 0.9
+    2050: 1.0
+  basic_chemicals_without_NH3_production_today: 69. #Mt/a, = 86 Mtethylene-equiv - 17 MtNH3  The amount of basic chemicals produced without ammonia
+  HVC_production_today: 52.
+  MWh_elec_per_tHVC_mechanical_recycling: 0.547
+  MWh_elec_per_tHVC_chemical_recycling: 6.9
+  chlorine_production_today: 9.58
+  MWh_elec_per_tCl: 3.6
+  MWh_H2_per_tCl: -0.9372
+  methanol_production_today: 1.5
+  MWh_elec_per_tMeOH: 0.167
+  MWh_CH4_per_tMeOH: 10.25
+  MWh_MeOH_per_tMeOH: 5.528
+  hotmaps_locate_missing: false #Locate industrial sites without valid locations based on city and countries.
+  reference_year: 2019
+  oil_refining_emissions: 0.013 #tCO2/MWh the emissions from oil fuel processing (e.g. oil in petrochemical refinieries)
+
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#costs
+costs:
+  file: "resources/costs_2040.csv"  # 2 Update this to your specific cost file path
+  year: 2040
+  version: v0.11.0 #vX.X.X or <user>/<repo>/vX.X.X; e.g. ‘v0.5.0’
+  #Version of technology-data repository to use. If this string is of the form <user>/<repo>/<version> 
+  #then costs are instead retrieved from github.com/<user>/<repo> at the <version> tag.
+  #yun-long-zhang/technology-data-electrobiofuel/v0.01  doesnot work
+  social_discountrate: 0.02 #Social discount rate to compare costs in different investment periods. 0.02 corresponds to a social discount rate of 2%.
+  fill_values: #Default values if not specified for a technology in resources/costs.csv
+    FOM: 0
+    VOM: 0
+    efficiency: 1
+    fuel: 0
+    investment: 0
+    lifetime: 25
+    "CO2 intensity": 0
+    "discount rate": 0.07
+  # Marginal and capital costs can be overwritten EUR/MW  EUR/MWh
+  # capital_cost:
+  #   onwind: 500  #keys should be in the ‘technology’ column
+  overwrites: {}
+  marginal_cost:
+    solar: 0.01
+    onwind: 0.015
+    offwind: 0.015
+    hydro: 0.
+    H2: 0.
+    electrolysis: 0.
+    fuel cell: 0.
+    battery: 0.
+    battery inverter: 0.
+    home battery storage: 0
+    water tank charger: 0.03
+    central water pit charger: 0.025
+  
+  emission_prices:
+    enable: false
+    co2: 0.
+    co2_monthly_prices: false
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#clustering
+clustering:
+  mode: busmap
+  administrative:
+    level: 1
+  focus_weights: false #Optionally specify the focus weights for the clustering of countries. For instance: DE: 0.8 will distribute 80% of all nodes to Germany and 20% to the rest of the countries.
+  simplify_network:
+    to_substations: false #Aggregates all nodes without power injection (positive or negative, i.e. demand or generation) to electrically closest ones
+    remove_stubs: true
+    remove_stubs_across_borders: false
+  cluster_network:
+    algorithm: kmeans
+    hac_features:
+    - wnd100m
+    - influx_direct
+  exclude_carriers: []  #List of carriers which will not be aggregated. If empty, all carriers will be aggregated.
+  consider_efficiency_classes: false
+  aggregation_strategies: # if sum, then all values within each cluster are summed to represent the new bus.
+    generators:
+      committable: any
+      ramp_limit_up: max #one of {min, max, sum
+      ramp_limit_down: max
+  temporal: #{false,``nH``; i.e. 2H-6H}
+    resolution_elec: false
+    resolution_sector: 200H
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#adjustments
+adjustments: #Multiply original value with given factor
+  electricity: false
+  sector:
+    factor:
+      Link:
+        electricity distribution grid:
+          capital_cost: 1.0
+    absolute: false
+
+# docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#solving
+solving:
+  #tmpdir: "path/to/tmp"
+  options:
+    clip_p_max_pu: 1.e-2
+    load_shedding: false
+    curtailment_mode: false
+    noisy_costs: true  #Add random noise to marginal cost of generators by u(0.009,0.011)and capital cost of lines and links by u(0.09,0.11)
+    skip_iterations: true
+    rolling_horizon: false
+    seed: 123
+    custom_extra_functionality: "../data/custom_extra_functionality.py"
+    # io_api: "direct"  # Increases performance but only supported for the highs and gurobi solvers
+    # options that go into the optimize function
+    track_iterations: false
+    min_iterations: 2
+    max_iterations: 3
+    transmission_losses: 2
+    linearized_unit_commitment: true #Whether to optimise using the linearized unit commitment formulation.
+    horizon: 365
+    post_discretization:
+      enable: false
+      line_unit_size: 1700
+      line_threshold: 0.3
+      link_unit_size:
+        DC: 2000
+        H2 pipeline: 1200
+        gas pipeline: 1500
+      link_threshold:
+        DC: 0.3
+        H2 pipeline: 0.3
+        gas pipeline: 0.3
+      fractional_last_unit_size: false
+    keep_files: false
+    model_kwargs:
+      solver_dir: ""
+
+  agg_p_nom_limits:
+    agg_offwind: false  #Aggregate together all the types of offwind when writing the constraint. Default is false.
+    include_existing: false #Take existing capacities into account when writing the constraint. 
+    file: data/agg_p_nom_minmax.csv
+
+  constraints:
+    CCL: false #Add minimum and maximum levels of generator nominal capacity per carrier for individual countries. These can be specified in the file linked at electricity: agg_p_nom_limits in the configuration. File defaults to data/agg_p_nom_minmax.csv.
+    EQ: false #0.5-0.7  Require each country or node to on average produce a minimal share of its total consumption itself.
+    BAU: false #Add a per-carrier minimal overall capacity; i.e. at least 40GW of OCGT in Europe; configured in electricity: BAU_mincapacities
+    SAFE: false #Add a capacity reserve margin of a certain fraction above the peak demand to which renewable generators and storage do not contribute. 
+
+  solver:
+    name: gurobi
+    options: gurobi-default
+
+  solver_options:
+    highs-default:
+      # refer to https://ergo-code.github.io/HiGHS/dev/options/definitions/
+      threads: 1
+      solver: "ipm"
+      run_crossover: "off"
+      small_matrix_value: 1e-6
+      large_matrix_value: 1e9
+      primal_feasibility_tolerance: 1e-5
+      dual_feasibility_tolerance: 1e-5
+      ipm_optimality_tolerance: 1e-4
+      parallel: "on"
+      random_seed: 123
+    highs-simplex:
+      solver: "simplex"
+      parallel: "on"
+      primal_feasibility_tolerance: 1e-5
+      dual_feasibility_tolerance: 1e-5
+      random_seed: 123
+    gurobi-default:
+      threads: 8
+      method: 2 # barrier
+      crossover: 0
+      BarConvTol: 1.e-6
+      Seed: 123
+      AggFill: 0
+      PreDual: 0
+      GURO_PAR_BARDENSETHRESH: 200
+    gurobi-numeric-focus:
+      NumericFocus: 3       # Favour numeric stability over speed
+      method: 2             # barrier
+      crossover: 0          # do not use crossover
+      BarHomogeneous: 1     # Use homogeneous barrier if standard does not converge
+      BarConvTol: 1.e-5
+      FeasibilityTol: 1.e-4
+      OptimalityTol: 1.e-4
+      ObjScale: -0.5
+      threads: 8
+      Seed: 123
+    gurobi-fallback:        # Use gurobi defaults
+      crossover: 0
+      method: 2             # barrier
+      BarHomogeneous: 1     # Use homogeneous barrier if standard does not converge
+      BarConvTol: 1.e-5
+      FeasibilityTol: 1.e-5
+      OptimalityTol: 1.e-5
+      Seed: 123
+      threads: 8
+    cplex-default:
+      threads: 4
+      lpmethod: 4 # barrier
+      solutiontype: 2 # non basic solution, ie no crossover
+      barrier.convergetol: 1.e-5
+      feasopt.tolerance: 1.e-6
+    copt-default:
+      Threads: 8
+      LpMethod: 2
+      Crossover: 0
+      RelGap: 1.e-6
+      Dualize: 0
+    copt-gpu:
+      LpMethod: 6
+      GPUMode: 1
+      PDLPTol: 1.e-5
+      Crossover: 0
+    cbc-default: {} # Used in CI
+    glpk-default: {} # Used in CI
+  check_objective:
+    enable: false
+    expected_value: None
+    atol: 1_000_000
+    rtol: 0.01
+
+  mem_mb: 200000 #memory in MB; 20 GB enough for 50+B+I+H2; 100 GB for 181+B+I+H2
+  memory_logging_frequency: 30 # in seconds
+  runtime: 6h #runtime in humanfriendly style https://humanfriendly.readthedocs.io/en/latest/
+
+
