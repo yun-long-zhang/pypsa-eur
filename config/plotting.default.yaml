@@ -106,6 +106,8 @@ plotting:
     - methanol
     - co2 stored
     - urban central heat
+    - water withdrawal
+    - water consumption
     AC:
       unit: TWh
       unit_conversion: 1_000_000
@@ -239,6 +241,44 @@ plotting:
       bus_sizes:
       - 200
       - 100
+      branch_sizes:
+    # water-resource modelling (research extension)
+    # unit_conversion 1e6 turns m^3 -> million m^3. There is no water transport
+    # network, so branch/flow parameters are irrelevant; only bus bubbles matter.
+    # bus_factor 0.04: bubble radius = sqrt(bus_sizes*0.04); largest node
+    # (~176 Mm^3) has radius ~2.7 (readable pie sectors). bus_sizes legend
+    # values are in million m^3.
+    water withdrawal:
+      unit: million m³
+      unit_conversion: 1_000_000
+      cmap: Blues
+      vmin:
+      vmax:
+      region_unit: €/m³
+      bus_factor: 0.04
+      branch_factor: 0.01
+      flow_factor: 100
+      bus_sizes:
+      - 5
+      - 20
+      - 60
+      - 150
+      branch_sizes:
+    water consumption:
+      unit: million m³
+      unit_conversion: 1_000_000
+      cmap: Blues
+      vmin:
+      vmax:
+      region_unit: €/m³
+      bus_factor: 0.04
+      branch_factor: 0.01
+      flow_factor: 100
+      bus_sizes:
+      - 5
+      - 20
+      - 60
+      - 150
       branch_sizes:
 
   nice_names:
@@ -690,3 +730,8 @@ plotting:
     biogas-to-methanol cc 2: "#2f6d3a" 
     e-biogas-methanol: "#f4a261"
     e-biogas-methanol 2: "#e76f51"
+    # water-resource modelling (research extension)
+    water withdrawal: "#4fc3f7"
+    water consumption: "#0288d1"
+    water withdrawal supply: "#b3e5fc"
+    water consumption supply: "#81d4fa"

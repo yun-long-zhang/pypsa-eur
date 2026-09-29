@@ -577,6 +577,38 @@ rule build_biomass_transport_costs:
         "../scripts/build_biomass_transport_costs.py"
 
 
+rule build_water_potentials:
+    params:
+        water_availability=config_provider("sector", "water", "availability"),
+        water_enable=config_provider("sector", "water", "enable"),
+    input:
+        clustered_pop_layout=resources("pop_layout_base_s_{clusters}.csv"),
+        regions_onshore=resources("regions_onshore_base_s_{clusters}.geojson"),
+        cutout=lambda w: input_cutout(w),
+    output:
+        # One matrix per capped quantity: the withdrawal cap is compared against
+        # Aqueduct's `bws` (withdrawal / available) and the consumption cap
+        # against `bwd` (consumption / available), so the two are not the same
+        # numbers. See `build_water_potentials.real_availability`.
+        water_potentials_withdrawal=resources(
+            "water_potentials_withdrawal_s_{clusters}_{planning_horizons}.csv"
+        ),
+        water_potentials_consumption=resources(
+            "water_potentials_consumption_s_{clusters}_{planning_horizons}.csv"
+        ),
+    threads: 1
+    resources:
+        mem_mb=2000,
+    log:
+        logs("build_water_potentials_s_{clusters}_{planning_horizons}.log"),
+    benchmark:
+        benchmarks("build_water_potentials_s_{clusters}_{planning_horizons}")
+    conda:
+        "../envs/environment.yaml"
+    script:
+        "../scripts/build_water_potentials.py"
+
+
 rule build_co2_sequestration_potentials:
     input:
         storage_table="data/CO2JRC_OpenFormats/CO2Stop_DataInterrogationSystem/Hydrocarbon_Storage_Units.csv",
@@ -1305,6 +1337,22 @@ rule prepare_sector_network:
         ),
         direct_heat_source_utilisation_profiles=resources(
             "direct_heat_source_utilisation_profiles_base_s_{clusters}_{planning_horizons}.nc"
+        ),
+        water_potentials_withdrawal=lambda w: (
+            resources(
+                "water_potentials_withdrawal_s_{clusters}_{planning_horizons}.csv"
+            )
+            if config_provider("sector", "water", "enable")(w)
+            and config_provider("sector", "water", "availability", "enable")(w)
+            else []
+        ),
+        water_potentials_consumption=lambda w: (
+            resources(
+                "water_potentials_consumption_s_{clusters}_{planning_horizons}.csv"
+            )
+            if config_provider("sector", "water", "enable")(w)
+            and config_provider("sector", "water", "availability", "enable")(w)
+            else []
         ),
     output:
         resources(

@@ -208,6 +208,74 @@ rule make_summary:
         "../scripts/make_summary.py"
 
 
+rule make_water_summary:
+    params:
+        water_enable=config_provider("sector", "water", "enable"),
+    input:
+        network=RESULTS
+        + "networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.nc",
+    output:
+        water_by_node=RESULTS
+        + "csvs/individual/water_by_node_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+        water_long=RESULTS
+        + "csvs/individual/water_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+        water_by_tech=RESULTS
+        + "csvs/individual/water_by_tech_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+        water_readme=RESULTS
+        + "csvs/individual/water_README_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.txt",
+        water_plot=RESULTS
+        + "figures/water_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.pdf",
+    threads: 1
+    resources:
+        mem_mb=8000,
+    log:
+        RESULTS
+        + "logs/make_water_summary_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.log",
+    benchmark:
+        (
+            RESULTS
+            + "benchmarks/make_water_summary/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}"
+        )
+    conda:
+        "../envs/environment.yaml"
+    script:
+        "../scripts/water_summary.py"
+
+
+rule make_water_shadow_prices:
+    params:
+        water_enable=config_provider("sector", "water", "enable"),
+        availability_enable=config_provider(
+            "sector", "water", "availability", "enable"
+        ),
+        shadow_prices_enable=config_provider(
+            "sector", "water", "availability", "shadow_prices"
+        ),
+    input:
+        network=RESULTS
+        + "networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.nc",
+    output:
+        shadow_prices=RESULTS
+        + "csvs/individual/water_shadow_prices_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+        scarcity_summary=RESULTS
+        + "csvs/individual/water_scarcity_summary_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+    threads: 1
+    resources:
+        mem_mb=8000,
+    log:
+        RESULTS
+        + "logs/make_water_shadow_prices_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.log",
+    benchmark:
+        (
+            RESULTS
+            + "benchmarks/make_water_shadow_prices/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}"
+        )
+    conda:
+        "../envs/environment.yaml"
+    script:
+        "../scripts/water_shadow_prices.py"
+
+
 rule make_global_summary:
     params:
         scenario=config_provider("scenario"),

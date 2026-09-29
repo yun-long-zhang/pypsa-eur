@@ -146,6 +146,32 @@ rule all:
                 **config["scenario"],
             ),
         ),
+        # Water-summary outputs (research extension): one set per scenario run.
+        # Skipped entirely when sector.water.enable is false.
+        (
+            expand(
+                RESULTS
+                + "csvs/individual/water_by_tech_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+                run=config["run"]["name"],
+                **config["scenario"],
+            )
+            if config.get("sector", {}).get("water", {}).get("enable", False)
+            else []
+        ),
+        # Water scarcity shadow prices (needs availability.shadow_prices).
+        (
+            expand(
+                RESULTS
+                + "csvs/individual/water_scarcity_summary_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.csv",
+                run=config["run"]["name"],
+                **config["scenario"],
+            )
+            if config.get("sector", {})
+            .get("water", {})
+            .get("availability", {})
+            .get("shadow_prices", False)
+            else []
+        ),
     default_target: True
 
 
