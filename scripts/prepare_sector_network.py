@@ -48,6 +48,38 @@ spatial = SimpleNamespace()
 logger = logging.getLogger(__name__)
 
 
+def process_emissions_are_nodal(options) -> bool:
+    """
+    Should process emissions be tracked node-by-node? Two independent reasons:
+
+    * ``co2_spatial`` / ``co2_network`` nodalise the WHOLE CO2 system;
+    * ``water.spatialise_process_emissions_cc`` nodalises ONLY the
+      process-emission accounting, leaving every CO2 sink pooled.
+
+    The second exists for a water-specific reason. Carbon capture is itself a
+    water consumer and the capture plant draws on the bus holding the CO2 it
+    captures (see ``water_capture_co2stored_efficiency`` in
+    ``add_water_tracking`` and the ``bus0``-based water attribution in
+    ``custom_extra_functionality``). With ONE EU-level ``process emissions``
+    bus, all industrial-capture water (~130 Mm3/yr in this model) is attributed
+    to the synthetic EU water node, whose constraint never binds because its
+    availability is merely the MEAN of the nodal ones -- so the water stress of
+    industrial CCS goes unmodelled. Nodal buses put that demand on each node's
+    own water constraint.
+
+    CO2 pooling is NOT affected by the water-only option: capture still hands
+    its CO2 to ``co2 stored`` and venting to ``co2 atmosphere``, so the CO2
+    network, the national CO2 cap and the sequestration cap keep their current
+    semantics.
+
+    Defined once, here, because both ``define_spatial`` and ``add_industry``
+    need the same answer.
+    """
+    return bool(options["co2_spatial"] or options["co2_network"]) or bool(
+        options.get("water", {}).get("spatialise_process_emissions_cc", False)
+    )
+
+
 def define_spatial(nodes, options):
     """
     Namespace for spatial.
@@ -90,15 +122,20 @@ def define_spatial(nodes, options):
 
     spatial.co2 = SimpleNamespace()
 
+    pe_nodal = process_emissions_are_nodal(options)
+
     if options["co2_spatial"]:
         spatial.co2.nodes = nodes + " co2 stored"
         spatial.co2.locations = nodes
         spatial.co2.vents = nodes + " co2 vent"
-        spatial.co2.process_emissions = nodes + " process emissions"
     else:
         spatial.co2.nodes = ["co2 stored"]
         spatial.co2.locations = ["EU"]
         spatial.co2.vents = ["co2 vent"]
+
+    if pe_nodal:
+        spatial.co2.process_emissions = nodes + " process emissions"
+    else:
         spatial.co2.process_emissions = ["process emissions"]
 
     spatial.co2.df = pd.DataFrame(vars(spatial.co2), index=nodes)
@@ -1340,6 +1377,578 @@ def add_dac(n, costs):
         p_nom_extendable=True,
         lifetime=costs.at["direct air capture", "lifetime"],
     )
+
+
+def add_water_tracking(
+    n,
+    costs,
+    options,
+    spatial,
+    withdrawal_potentials_file=None,
+    consumption_potentials_file=None,
+):
+    """
+    Attach per-node water buses (withdrawal & consumption) to water-consuming
+    Links (new-build technologies).
+
+    Research extension that models the water footprint of energy technologies.
+    Two distinct quantities are tracked (standard distinction in the
+    water-energy-nexus literature, cf. Macknick et al. 2012):
+
+    * **withdrawal** : total water abstracted from the source. Attached as
+      ``bus5`` with ``efficiency5 = -withdrawal_intensity``.
+    * **consumption** : water actually lost to the basin (withdrawal minus
+      return flow). Attached as ``bus6`` with ``efficiency6 =
+      -consumption_intensity``.
+
+    PyPSA Link convention: a port with *negative* efficiency withdraws from its
+    bus, so the water removed from ``<node> water`` is ``-efficiency * p``.
+
+    An unconstrained, low-marginal-cost water-supply generator is attached to
+    each water bus so the network stays feasible and total water use can be
+    read from the generator dispatch (pure bookkeeping for now). A volumetric
+    cap can be added later by bounding or removing these generators.
+
+    Parameters
+    ----------
+    n : pypsa.Network
+        The PyPSA network container object to be modified in-place.
+    costs : pd.DataFrame
+        Cost assumptions (unused here except signature consistency).
+    options : dict
+        Sector options. Must contain ``water`` with keys ``enable``,
+        ``withdrawal`` and ``consumption`` (both dicts of
+        tech -> m^3/MWh) and ``fuel_input_based`` (dict containing
+        ``withdrawal`` and ``consumption`` sub-dicts for fuel-input techs).
+    spatial : SimpleNamespace
+        Namespace providing node locations (only the global ``spatial.nodes``
+        list is used).
+    withdrawal_potentials_file : str, optional
+        Path to the per-node monthly WITHDRAWAL availability CSV (index = node,
+        columns 1..12, unit m^3/month). If provided and the availability
+        constraint is enabled in ``options["water"]["availability"]``, the
+        monthly limits are stored as extra columns on the water-withdrawal
+        supply generators and enforced later in ``custom_extra_functionality``.
+    consumption_potentials_file : str, optional
+        Same for CONSUMPTION. Kept separate because the two quantities are
+        compared against different Aqueduct stress fields (``bws`` for
+        withdrawal, ``bwd`` for consumption), so their monthly limits differ.
+
+    Returns
+    -------
+    None
+    """
+    water_cfg = options.get("water", {})
+    if not water_cfg.get("enable", False):
+        return
+
+    # Overlay the sensitivity level (low / average / high) onto the point
+    # estimates in the config tables. `average` reproduces them exactly, so this
+    # is a no-op for a normal run.
+    from water_intensities import resolve_water_intensities
+
+    water_cfg = resolve_water_intensities(water_cfg)
+    if water_cfg.get("sensitivity", {}).get("level", "average") != "average":
+        logger.info(
+            "Water: using sensitivity level '%s' for the intensity tables.",
+            water_cfg["sensitivity"]["level"],
+        )
+
+    logger.info(
+        "Adding water tracking: withdrawal (bus5) + consumption (bus6) "
+        "(research extension)."
+    )
+
+    nodes = pd.Index(spatial.nodes)
+
+    n.add("Carrier", "water withdrawal")
+    n.add("Carrier", "water consumption")
+
+    # Some technologies live on an EU-level bus (e.g. copperplate ammonia or a
+    # single EU H2 bus). Give them their own water bus pair so their water use
+    # is still accounted for, rather than being silently skipped.
+    include_eu = water_cfg.get("include_eu_bus", True)
+    all_buses = [*nodes, "EU"] if include_eu else list(nodes)
+    all_locs = [*nodes, "EU"] if include_eu else list(nodes)
+
+    withdrawal_buses = pd.Index([b + " water" for b in all_buses])
+    consumption_buses = pd.Index([b + " water consumption" for b in all_buses])
+    n.add(
+        "Bus",
+        withdrawal_buses,
+        location=all_locs,
+        carrier="water withdrawal",
+        unit="m^3",
+    )
+    n.add(
+        "Bus",
+        consumption_buses,
+        location=all_locs,
+        carrier="water consumption",
+        unit="m^3",
+    )
+
+    # Supply generators (bookkeeping). p_nom only needs to cover the maximum
+    # instantaneous water flow in a single snapshot; the annual/monthly scarcity
+    # is enforced separately (e_sum_max in the base case, or the monthly
+    # constraint columns below). A sane finite p_nom also keeps the LP well
+    # conditioned (1e12 caused "excessively large bounds" and sub-optimal solves).
+    supply_cost = water_cfg.get("supply_cost", 0.5)
+    supply_p_nom = water_cfg.get("supply_p_nom", 1e7)  # m^3/h
+    n.add(
+        "Generator",
+        withdrawal_buses + " supply",
+        bus=withdrawal_buses,
+        carrier="water withdrawal supply",
+        p_nom=supply_p_nom,
+        marginal_cost=supply_cost,
+    )
+    n.add(
+        "Generator",
+        consumption_buses + " supply",
+        bus=consumption_buses,
+        carrier="water consumption supply",
+        p_nom=supply_p_nom,
+        marginal_cost=supply_cost,
+    )
+
+    # ---- monthly availability limits (stored as extra columns) --------------
+    # The actual constraint is added in custom_extra_functionality at solve time.
+    # We only attach the monthly per-node limit here so it survives the netCDF
+    # round-trip and is available to the solver.
+    #
+    # There are TWO independent matrices -- one per capped quantity -- because
+    # "how much may be abstracted" (withdrawal) and "how much may be lost to the
+    # basin" (consumption) are compared against different Aqueduct stress fields
+    # (`bws` vs `bwd`) and therefore have different monthly limits. Using one
+    # matrix for both would charge the withdrawal cap against a consumption-based
+    # water budget, which is not the same constraint.
+    avail_cfg = water_cfg.get("availability", {})
+    limit_files = {
+        "withdrawal": withdrawal_potentials_file,
+        "consumption": consumption_potentials_file,
+    }
+    if avail_cfg.get("enable", False) and any(limit_files.values()):
+        # quantity -> (column prefix, generator index of its supply slack)
+        quantity_specs = {
+            "withdrawal": (
+                "water_withdrawal_limit",
+                withdrawal_buses + " supply",
+            ),
+            "consumption": (
+                "water_consumption_limit",
+                consumption_buses + " supply",
+            ),
+        }
+        # BOTH monthly limit column sets are attached UNCONDITIONALLY, and
+        # `constrain_withdrawal` / `constrain_consumption` are applied later in
+        # custom_extra_functionality.
+        #
+        # Deliberate: the prepared network lives at a SHARED path (resources/ is
+        # not namespaced per run), so conditioning these columns on the solve-time
+        # switches would make the shared file depend on which switch combination
+        # ran last. Comparing "consumption only" vs "withdrawal only" vs "both"
+        # would then silently reuse stale columns. Attaching both keeps the
+        # prepared network identical across all switch combinations, so the
+        # comparison only ever differs in the constraints actually added.
+        for m in range(1, 13):
+            n.generators[f"water_consumption_limit_{m}"] = np.nan
+            n.generators[f"water_withdrawal_limit_{m}"] = np.nan
+
+        for quantity, (col_prefix, supply_gen) in quantity_specs.items():
+            path = limit_files[quantity]
+            if not path:
+                logger.warning(
+                    "Water: no %s availability file given; its monthly limit "
+                    "columns stay NaN and that constraint will be a no-op.",
+                    quantity,
+                )
+                continue
+
+            avail = pd.read_csv(path, index_col=0)
+            avail.columns = [int(c) for c in avail.columns]
+            # Align to the water buses actually built (nodes, plus 'EU' when the
+            # EU-level bus is enabled).
+            avail = avail.reindex(all_locs)
+            if avail.isna().all(axis=None):
+                logger.warning(
+                    "Water: availability file %s has no matching nodes; %s monthly "
+                    "limit columns not set.",
+                    path,
+                    quantity,
+                )
+                continue
+
+            # Guard against a silently unconstrained bus: if a water bus exists
+            # but has no availability row (e.g. a missing 'EU' aggregate row in
+            # the potentials file), its monthly limit column stays NaN and
+            # custom_extra_functionality skips it -- turning that bus into an
+            # unlimited water source.
+            unconstrained = avail.index[avail.isna().all(axis=1)].tolist()
+            if unconstrained:
+                logger.warning(
+                    "Water: %d %s water bus(es) have NO availability row and will "
+                    "be left UNCONSTRAINED: %s. Check that %s contains an "
+                    "aggregate row for '%s'.",
+                    len(unconstrained),
+                    quantity,
+                    unconstrained[:6],
+                    path,
+                    "EU",
+                )
+            for m in range(1, 13):
+                if m in avail.columns:
+                    n.generators.loc[supply_gen, f"{col_prefix}_{m}"] = avail[m].values
+            logger.info(
+                "Water: attached monthly %s limit columns (m^3/month) from %s to "
+                "%d water-bus generators. Enforcement is decided at solve time by "
+                "availability.constrain_%s.",
+                quantity,
+                path,
+                len(supply_gen),
+                quantity,
+            )
+
+    def attach(link_index, withdrawal_intensity, consumption_intensity):
+        """
+        Attach water ports to a set of Links.
+
+        Intensities are given in m^3 per MWh of the Link's **bus1 output** -- the
+        convention used by the literature (Macknick et al. 2012). PyPSA anchors a
+        Link's variable ``p`` to its bus0 (input) side, so the intensity is first
+        converted to the input basis by multiplying by the Link's efficiency:
+
+            water[m^3 / MWh_input] = intensity[m^3 / MWh_output] * efficiency1
+
+        (multiplying, not dividing: 1 MWh of input yields ``efficiency1`` MWh of
+        output). Links whose bus1 efficiency is not a positive number (e.g. DAC,
+        whose second port is a heat sink) are used on the input basis unchanged.
+
+        Links whose output (bus1) resolves to a location without a per-node
+        water bus (e.g. EU-level plants such as a single EU ammonia/H2 bus) are
+        skipped, otherwise they would reference a non-existent water bus and
+        fail PyPSA's consistency check.
+        """
+        link_index = link_index.intersection(n.links.index)
+        if link_index.empty:
+            return
+
+        loc = n.links.loc[link_index, "bus1"].map(n.buses.location)
+
+        # keep only links whose location actually has water buses built
+        valid = loc.isin(nodes) | (loc == "EU")
+        if not valid.all():
+            skipped = link_index[~valid]
+            logger.warning(
+                "Water: skipping %d link(s) without a node-level water bus "
+                "(e.g. %s) - their water use is not tracked.",
+                len(skipped),
+                list(skipped[:3]),
+            )
+            link_index = link_index[valid]
+            loc = loc[valid]
+            if link_index.empty:
+                return
+
+        # per-MWh_output -> per-MWh_input conversion factor
+        eff1 = pd.to_numeric(
+            n.links.loc[link_index, "efficiency1"]
+            if "efficiency1" in n.links.columns
+            else n.links.loc[link_index, "efficiency"],
+            errors="coerce",
+        )
+        scale = eff1.where(eff1 > 0, 1.0).fillna(1.0)
+
+        # target water buses (node-level, or the EU aggregate for EU-located links)
+        wd_bus = loc + " water"
+        cs_bus = loc + " water consumption"
+
+        # withdrawal -> bus5
+        n.links.loc[link_index, "bus5"] = wd_bus
+        n.links.loc[link_index, "efficiency5"] = -withdrawal_intensity * scale
+
+        # consumption -> bus6
+        n.links.loc[link_index, "bus6"] = cs_bus
+        n.links.loc[link_index, "efficiency6"] = -consumption_intensity * scale
+
+    # ---- electricity / hydrogen / DAC output-based technologies -------------
+    withdrawal_map = water_cfg.get("withdrawal", {})
+    consumption_map = water_cfg.get("consumption", {})
+
+    for tech in set(withdrawal_map) | set(consumption_map):
+        w_int = withdrawal_map.get(tech, 0.0)
+        c_int = consumption_map.get(tech, 0.0)
+        if w_int == 0 and c_int == 0:
+            continue
+        link_index = n.links.index[n.links.carrier == tech]
+        if link_index.empty:
+            logger.warning(
+                "Water: no links with carrier '%s' found; skipping.", tech
+            )
+            continue
+        attach(link_index, w_int, c_int)
+
+    # ---- fuel-input-based technologies --------------------------------------
+    fuel_cfg = water_cfg.get("fuel_input_based", {})
+    fuel_withdrawal = fuel_cfg.get("withdrawal", {})
+    fuel_consumption = fuel_cfg.get("consumption", {})
+
+    for tech in set(fuel_withdrawal) | set(fuel_consumption):
+        w_int = fuel_withdrawal.get(tech, 0.0)
+        c_int = fuel_consumption.get(tech, 0.0)
+        if w_int == 0 and c_int == 0:
+            continue
+        link_index = n.links.index[n.links.carrier == tech]
+        if link_index.empty:
+            logger.warning(
+                "Water: no links with carrier '%s' found; skipping.", tech
+            )
+            continue
+        attach(link_index, w_int, c_int)
+
+    # ---- carbon-capture water (per tonne of CO2 captured) --------------------
+    # Carbon capture is a separable add-on that PyPSA-Eur models as dedicated
+    # "<technology> CC" Links (plus inherent-capture designs such as Allam cycle
+    # and the DAC unit itself). Instead of an explicit per-technology water
+    # coefficient, the capture plant's demand is charged per tonne of CO2
+    # actually captured, so it automatically:
+    #   * is only paid when the model CHOOSES to capture (every CC technology
+    #     has a venting counterpart to compete with), and
+    #   * scales correctly across the whole CC fleet and with capture rates.
+    # The CO2 mass flow sits on a Link port whose INDEX varies per technology
+    # (2, 3 or 4), so we locate it by bus carrier and use the sign convention
+    # p_port = -efficiency_port * p0 for an outgoing port: capture rate
+    # [t/h] = efficiency_port * p_link.
+    cc_cfg = water_cfg.get("carbon_capture", {})
+    if cc_cfg.get("enable", False):
+        excluded = set(cc_cfg.get("exclude_carriers", []))
+        by_carrier = cc_cfg.get("by_carrier", {}) or {}
+        cand = n.links.index.difference(
+            n.links.index[n.links.carrier.isin(excluded)]
+        )
+        capture_eff = pd.Series(np.nan, index=cand, dtype=float)
+        for name in cand:
+            l = n.links.loc[name]
+            for k in range(2, 10):
+                b = l.get(f"bus{k}", None)
+                if b is None or (isinstance(b, float) and np.isnan(b)) or b == "":
+                    continue
+                if (
+                    b in n.buses.index
+                    and n.buses.loc[b, "carrier"] == "co2 stored"
+                    and float(l.get(f"efficiency{k}", np.nan)) > 0
+                ):
+                    capture_eff[name] = float(l[f"efficiency{k}"])
+                    break
+
+        def _capture_intensity(quantity):
+            base = float(
+                cc_cfg.get("intensity", {}).get(quantity, 0.0)
+            )
+            out = pd.Series(np.nan, index=capture_eff.index, dtype=float)
+            for name in capture_eff.index:
+                if not np.isfinite(capture_eff[name]):
+                    continue
+                carrier = n.links.at[name, "carrier"]
+                override = (by_carrier.get(carrier) or {}).get(quantity)
+                out[name] = float(override) if override is not None else base
+            return out
+
+        n.links["water_capture_withdrawal_intensity"] = _capture_intensity(
+            "withdrawal"
+        )
+        n.links["water_capture_consumption_intensity"] = _capture_intensity(
+            "consumption"
+        )
+        n.links["water_capture_co2stored_efficiency"] = capture_eff
+        n_cc = int(np.isfinite(capture_eff).sum())
+        logger.info(
+            "Water: carbon-capture water enabled per tonne of CO2 captured "
+            "(conservation %.3f, withdrawal %.3f m3/tCO2) for %d links across "
+            "%d carriers%s.",
+            float(cc_cfg.get("intensity", {}).get("consumption", 0.0)),
+            float(cc_cfg.get("intensity", {}).get("withdrawal", 0.0)),
+            n_cc,
+            n.links.loc[capture_eff.dropna().index, "carrier"].nunique(),
+            f", excluding {sorted(excluded)}" if excluded else "",
+        )
+
+    # ---- Solar-PV operational water -----------------------------------------
+    # PV is a single-bus Generator in PyPSA and cannot carry a water port, so
+    # its demand is added to the monthly node constraint directly in
+    # `custom_extra_functionality`, driven by these settings.
+    #
+    # The intensity is `base_intensity` (literature operations median,
+    # m3/MWh_el) times a unitless per-country factor capturing how much more
+    # (or less) often panels are washed. Once-off construction and dismantling
+    # water can optionally be amortised in via `lifetime`.
+    pv_cfg = water_cfg.get("pv_cleaning", {})
+    if pv_cfg.get("enable", False):
+        n.generators["water_cleaning_withdrawal_intensity"] = np.nan
+        n.generators["water_cleaning_consumption_intensity"] = np.nan
+        pv_carriers = pv_cfg.get(
+            "carriers", ["solar", "solar-hsat", "solar rooftop"]
+        )
+        base_int = float(pv_cfg.get("base_intensity", 0.0326))
+        factors = pv_cfg.get("country_factor", {}) or {}
+        default_factor = float(factors.get("default", 1.0))
+        wd_share = float(pv_cfg.get("withdraw_share", 1.0))
+        cs_share = float(pv_cfg.get("consumption_share", 1.0))
+        # optional one-off (construction + dismantling), amortised over lifetime
+        one_off = 0.0
+        if pv_cfg.get("include_construction_dismantling", False):
+            lifetime = float(pv_cfg.get("lifetime", 30))
+            one_off = float(
+                pv_cfg.get("construction_intensity", 0.0178)
+            ) + float(pv_cfg.get("dismantling_intensity", 0.0010))
+            one_off /= lifetime
+        n_pv = 0
+        for carrier in pv_carriers:
+            gi = n.generators.index[n.generators.carrier == carrier]
+            if gi.empty:
+                continue
+            # country-specific factor via the node name prefix (e.g. 'ES0 0')
+            countries = n.generators.loc[gi, "bus"].map(n.buses.location).str[:2]
+            inten = (
+                countries.map(lambda c: base_int * float(factors.get(c, default_factor)))
+                .astype(float)
+                .values
+                + one_off
+            )
+            n.generators.loc[gi, "water_cleaning_withdrawal_intensity"] = (
+                inten * wd_share
+            )
+            n.generators.loc[gi, "water_cleaning_consumption_intensity"] = (
+                inten * cs_share
+            )
+            n_pv += len(gi)
+        logger.info(
+            "Water: PV operational water enabled for %d generators "
+            "(base %.4f m3/MWh_el x country factor, %d overrides; shares "
+            "wd=%.2f cs=%.2f%s).",
+            n_pv,
+            base_int,
+            sum(1 for k in factors if k != "default"),
+            wd_share,
+            cs_share,
+            f"; +{one_off:.5f} m3/MWh amortised construction/dismantling"
+            if one_off
+            else "",
+        )
+
+    # ---- existing (fixed-capacity) thermal plants ---------------------------
+    # PyPSA-Eur keeps the existing nuclear fleet as non-extendable single-bus
+    # Generators (e.g. 'CZ0 0 nuclear'), NOT as Links, so they cannot carry a
+    # water port and would otherwise sit OUTSIDE the monthly availability cap --
+    # their water use would be reported by the summary but never constrained,
+    # which understates scarcity (in this configuration the nuclear fleet alone
+    # is ~0.4 km^3/yr of consumption).
+    #
+    # PyPSA Generator `p` is already electrical output [MW_el], which matches
+    # the per-MWh_el basis of `existing_generators`, so the intensity is used
+    # unchanged. The column is then added to the constraint LHS in
+    # custom_extra_functionality, exactly like the PV-cleaning term.
+    existing_cfg = water_cfg.get("existing_generators", {}) or {}
+    n.generators["water_existing_withdrawal_intensity"] = np.nan
+    n.generators["water_existing_consumption_intensity"] = np.nan
+    n_existing = 0
+    for carrier, inten in existing_cfg.items():
+        gi = n.generators.index[n.generators.carrier == carrier]
+        if gi.empty:
+            logger.warning(
+                "Water: no existing generators with carrier '%s'; their water "
+                "use will NOT be constrained.",
+                carrier,
+            )
+            continue
+        n.generators.loc[gi, "water_existing_withdrawal_intensity"] = float(
+            inten.get("withdrawal", 0.0)
+        )
+        n.generators.loc[gi, "water_existing_consumption_intensity"] = float(
+            inten.get("consumption", 0.0)
+        )
+        n_existing += len(gi)
+    if n_existing:
+        logger.info(
+            "Water: existing-generator water enabled for %d fixed generators "
+            "(%s) -- included in the monthly availability cap.",
+            n_existing,
+            ", ".join(f"{c} ({int((n.generators.carrier == c).sum())})"
+                      for c in existing_cfg),
+        )
+
+
+def account_existing_water_use(
+    n: pypsa.Network,
+    options: dict,
+    generators_t_p=None,
+):
+    """
+    Post-solve accounting of water use by existing (fixed) thermal plants.
+
+    New-build technologies are modelled as Links carrying water ports (bus5 =
+    withdrawal, bus6 = consumption) and therefore already enter the per-node
+    water balance inside the optimisation. Existing fixed-capacity plants are,
+    however, single-bus Generators and cannot carry a water port, so their
+    water use must be added *after* the solve using the metered generation.
+
+    This helper returns a DataFrame indexed by node with total withdrawal and
+    consumption (m^3) attributable to the existing generators listed in
+    ``sector: water: existing_generators``.
+
+    Parameters
+    ----------
+    n : pypsa.Network
+        Solved network (must contain ``generators_t.p`` with the optimal
+        dispatch, or ``generators.p_nom_opt`` if only capacities are wanted).
+    options : dict
+        Sector options; must contain ``water: existing_generators`` mapping
+        carrier -> {withdrawal, consumption} intensities in m^3/MWh.
+    generators_t_p : pd.DataFrame, optional
+        Hourly dispatch (snapshots x generators). If None, uses
+        ``n.generators_t.p``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Node-indexed frame with columns ``withdrawal`` and ``consumption``
+        (m^3) from existing plants.
+    """
+    water_cfg = options.get("water", {})
+    existing = water_cfg.get("existing_generators", {})
+    if not existing:
+        return pd.DataFrame(
+            columns=["withdrawal", "consumption"], dtype=float
+        )
+
+    # hourly metered generation of existing generators
+    p = generators_t_p if generators_t_p is not None else n.generators_t.p
+
+    rows = []
+    for carrier, inten in existing.items():
+        gen_i = n.generators.index[n.generators.carrier == carrier]
+        if gen_i.empty:
+            continue
+        bus = n.generators.loc[gen_i, "bus"]
+        loc = bus.map(n.buses.location)
+        for name in gen_i:
+            node = loc[name]
+            gen_h = p[name].sum() if name in p.columns else 0.0
+            rows.append(
+                {
+                    "node": node,
+                    "carrier": carrier,
+                    "withdrawal": gen_h * inten.get("withdrawal", 0.0),
+                    "consumption": gen_h * inten.get("consumption", 0.0),
+                }
+            )
+
+    if not rows:
+        return pd.DataFrame(
+            columns=["withdrawal", "consumption"], dtype=float
+        )
+    df = pd.DataFrame(rows)
+    return df.groupby("node")[["withdrawal", "consumption"]].sum()
 
 
 def add_co2limit(n, options, co2_totals_file, countries, nyears, limit):
@@ -5754,32 +6363,58 @@ def add_industry(
         p_set=industrial_demand.loc[nodes, "electricity"] / nhours,
     )
 
+    # ---- process emissions -------------------------------------------------
+    # `spatial.co2.process_emissions` is nodal when `co2_spatial` /
+    # `co2_network` is on OR when `water.spatialise_process_emissions_cc` is on
+    # (see `process_emissions_are_nodal` and `define_spatial`). Every emission
+    # source names it -- the industrial Loads here, `naphtha-to-HVC` and
+    # `methanol-to-olefins/aromatics` (via `bus3=` further up) -- so they all
+    # follow the chosen resolution without any change at the call sites.
+    #
+    # The CO2 sinks stay pooled in the water-only case: `bus2` below is
+    # `spatial.co2.nodes`, i.e. the single `co2 stored` bus. So this change
+    # moves WHERE emissions and their capture water sit, not how CO2 is stored,
+    # transported or capped.
+    pe_nodal = process_emissions_are_nodal(options)
+    # The process-emission buses live on the nodes when nodal, otherwise on the
+    # single `spatial.co2.locations` (i.e. "EU"). Kept as its own list because
+    # `spatial.co2.locations` stays "EU" in the water-only case, where only the
+    # process-emission accounting is nodal and the CO2 sinks are still pooled.
+    pe_locations = nodes if pe_nodal else spatial.co2.locations
+
     n.add(
         "Bus",
         spatial.co2.process_emissions,
-        location=spatial.co2.locations,
+        location=pe_locations,
         carrier="process emissions",
         unit="t_co2",
     )
 
-    if options["co2_spatial"] or options["co2_network"]:
-        p_set = (
-            -industrial_demand.loc[nodes, "process emission"].rename(
-                index=lambda x: x + " process emissions"
-            )
-            / nhours
+    if pe_nodal:
+        n.add(
+            "Load",
+            spatial.co2.process_emissions,
+            bus=spatial.co2.process_emissions,
+            carrier="process emissions",
+            p_set=(
+                -industrial_demand.loc[nodes, "process emission"]
+                .fillna(0.0)
+                .rename(index=lambda x: x + " process emissions")
+                / nhours
+            ),
         )
     else:
-        p_set = -industrial_demand.loc[nodes, "process emission"].sum() / nhours
+        n.add(
+            "Load",
+            spatial.co2.process_emissions,
+            bus=spatial.co2.process_emissions,
+            carrier="process emissions",
+            p_set=-industrial_demand.loc[nodes, "process emission"].sum() / nhours,
+        )
 
-    n.add(
-        "Load",
-        spatial.co2.process_emissions,
-        bus=spatial.co2.process_emissions,
-        carrier="process emissions",
-        p_set=p_set,
-    )
-
+    # whatever is NOT captured escapes to the atmosphere. Deliberately
+    # uncapped: the model must always be free to emit, and this bus also
+    # receives process CO2 injected upstream.
     n.add(
         "Link",
         spatial.co2.process_emissions,
@@ -5793,7 +6428,7 @@ def add_industry(
     # assume enough local waste heat for CC
     n.add(
         "Link",
-        spatial.co2.locations,
+        pe_locations,
         suffix=" process emissions CC",
         bus0=spatial.co2.process_emissions,
         bus1="co2 atmosphere",
@@ -8025,6 +8660,22 @@ if __name__ == "__main__":
 
     if options["dac"]:
         add_dac(n, costs)
+
+    # Water-consumption tracking (research extension). Must run after all
+    # water-consuming technologies (generation, H2, SMR, biomass, DAC, waste
+    # heat) have been added to the network.
+    add_water_tracking(
+        n,
+        costs,
+        options,
+        spatial,
+        withdrawal_potentials_file=(
+            snakemake.input.get("water_potentials_withdrawal") or None
+        ),
+        consumption_potentials_file=(
+            snakemake.input.get("water_potentials_consumption") or None
+        ),
+    )
 
     if not options["electricity_transmission_grid"]:
         decentral(n)
