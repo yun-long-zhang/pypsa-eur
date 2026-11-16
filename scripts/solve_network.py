@@ -686,9 +686,16 @@ def prepare_network(
             # if 'capital_cost' in t.df:
             #    t.df['capital_cost'] += 1e1 + 2.*(np.random.random(len(t.df)) - 0.5)
             if "marginal_cost" in t.df:
-                t.df["marginal_cost"] += 1e-2 + 2e-3 * (
+                noise = 1e-2 + 2e-3 * (
                     np.random.random(len(t.df)) - 0.5
                 )
+                # Water supplies are accounting ledgers. Numerical tie-break
+                # noise must not turn the zero-cost ledger into a priced service.
+                if t.name == "Generator":
+                    noise[t.df.carrier.isin([
+                        "water withdrawal supply", "water consumption supply"
+                    ])] = 0.0
+                t.df["marginal_cost"] += noise
 
         for t in n.iterate_components(["Line", "Link"]):
             t.df["capital_cost"] += (
@@ -1045,6 +1052,8 @@ def add_TES_energy_to_power_ratio_constraints(n: pypsa.Network) -> None:
         & n.stores.e_nom_extendable
     ]
 
+    if indices_charger_p_nom_extendable.empty and indices_stores_e_nom_extendable.empty:
+        return  # Fixed-stock dispatch has no TES investment variables to couple.
     if indices_charger_p_nom_extendable.empty or indices_stores_e_nom_extendable.empty:
         raise ValueError(
             "No valid extendable charger links or stores found for TES energy to power constraints."
@@ -1107,6 +1116,8 @@ def add_TES_charger_ratio_constraints(n: pypsa.Network) -> None:
         & n.links.p_nom_extendable
     ]
 
+    if indices_charger_p_nom_extendable.empty and indices_discharger_p_nom_extendable.empty:
+        return
     if (
         indices_charger_p_nom_extendable.empty
         or indices_discharger_p_nom_extendable.empty
@@ -1485,7 +1496,7 @@ def extra_functionality(
         add_shipping_fuels_constraint(n)
 
     if n.params.custom_extra_functionality:
-        source_path = n.params.custom_extra_functionality
+        source_path = os.path.realpath(n.params.custom_extra_functionality)
         assert os.path.exists(source_path), f"{source_path} does not exist"
         sys.path.append(os.path.dirname(source_path))
         module_name = os.path.splitext(os.path.basename(source_path))[0]
@@ -1567,6 +1578,10 @@ def solve_network(
     ObjectiveValueError
         If objective value differs from expected value
     """
+    water = config.get("sector", {}).get("water", {})
+    if water.get("intensity_file"):
+        from water.water_intensities import validate_intensity_source
+        validate_intensity_source(n, water)
     set_of_options = solving["solver"]["options"]
     cf_solving = solving["options"]
 
@@ -1685,7 +1700,10 @@ if __name__ == "__main__":
 
     logger.info(f"Maximum memory usage: {mem.mem_usage}")
 
+    reference_metadata = {key: n.meta[key] for key in (
+        "water_reference_inventory", "water_reference_heating", "water_input_provenance", "water_intensity_snapshot") if key in n.meta}
     n.meta = dict(snakemake.config, **dict(wildcards=dict(snakemake.wildcards)))
+    n.meta.update(reference_metadata)
     n.export_to_netcdf(snakemake.output.network)
 
     with open(snakemake.output.config, "w") as file:

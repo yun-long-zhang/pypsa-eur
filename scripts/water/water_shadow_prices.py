@@ -7,7 +7,7 @@ Extract the monthly water scarcity shadow prices from a solved sector network.
 When ``sector.water.availability.shadow_prices`` is enabled, every monthly
 per-bus water constraint is registered as a row of ``n.global_constraints``
 named ``water_<quantity>_limit_m<month>_<bus>`` (see
-``data/custom_extra_functionality.py`` for why the ``GlobalConstraint-`` prefix
+``scripts/water/custom_extra_functionality.py`` for why the ``GlobalConstraint-`` prefix
 is required). Its ``mu`` holds the dual in EUR/m^3:
 
 * ``mu == 0``  -> the constraint is slack, i.e. water is not scarce at that
@@ -24,6 +24,11 @@ Outputs (one set per solved network):
   quantity: annual mean marginal water value, the number of binding months, and
   which month is scarcest.
 """
+
+if __package__:
+    from ._bootstrap import REPO, STUDY
+else:
+    from _bootstrap import REPO, STUDY
 
 import logging
 
@@ -44,6 +49,14 @@ GC_PREFIX = "GlobalConstraint-"
 MU_TOL = 1e-6
 
 
+def binding_mask(df):
+    """Require a meaningful dual and an active primal cap, including zero budgets."""
+    active = (df["utilisation"] > 1 - 1e-4) | (
+        df["limit"].eq(0) & df["used"].abs().le(1e-4)
+    )
+    return df["mu"].abs().gt(MU_TOL) & active
+
+
 def parse_water_rows(n: pypsa.Network) -> pd.DataFrame:
     """Turn the ``water_*_limit_m*`` global-constraint rows into a tidy table."""
     rows = []
@@ -62,6 +75,7 @@ def parse_water_rows(n: pypsa.Network) -> pd.DataFrame:
                 "month": int(month),
                 "mu": row.get("mu", np.nan),
                 "limit": row.get("constant", np.nan),
+                "baseline": row.get("water_baseline", 0.0),
             }
         )
     if not rows:
@@ -165,7 +179,10 @@ def add_utilisation(n, df, snapshots_month):
         else:
             used.append(np.nan)
     df = df.copy()
-    df["used"] = used
+    df["gross_used"] = used
+    df["baseline"] = df.get("baseline", pd.Series(0., index=df.index)).fillna(0.)
+    df["used"] = df["gross_used"] - df["baseline"]
+    df["effective_total_limit"] = df["limit"] + df["baseline"]
     df["utilisation"] = df["used"] / df["limit"].replace(0, np.nan)
     return df
 
@@ -227,7 +244,7 @@ if __name__ == "__main__":
     # small-but-above-tolerance duals (1e-6..1e-3 EUR/m^3, i.e. sub-micro-cent)
     # on rows whose utilisation is only ~0.5, which are economically slack.
     # Requiring utilisation ~ 1 reproduces the LP complementarity condition.
-    df["binding"] = (df["mu"].abs() > 0) & (df["utilisation"] > 1 - 1e-4)
+    df["binding"] = binding_mask(df)
 
     binding = df[df["binding"]]
 

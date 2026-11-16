@@ -17,7 +17,7 @@ remote:
 
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#run
 run:
-  prefix: ""
+  prefix: "water_v6_total"
   name: all
   #"9-yes-mid-0-140-nopolicy" #all
   #- test-elec-no-onshore-wind
@@ -27,7 +27,11 @@ run:
   disable_progressbar: true
   shared_resources:
     policy: true
-    exclude: []
+    exclude:
+      - water_potentials_
+      - build_water_potentials_
+      - prepare_sector_network
+      - networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.nc
       #- "resources/costs_2050.csv"
       
   shared_cutouts: true
@@ -809,8 +813,8 @@ sector:
   # concerns and the once-through vs wet-tower trade-off.
   #
   # ***** UNIT CONVENTION (IMPORTANT) *****
-  # All intensities in `withdrawal` and `consumption` below are given per MWh of
-  # the Link's **bus1 OUTPUT** -- i.e. the convention used by the literature
+  # Technology intensities in the workbook are given per MWh of the Link's
+  # **bus1 OUTPUT** (DAC uses m3/tCO2) -- the convention used by the literature
   # (Macknick et al. 2012, NREL/TP-6A20-50900). This keeps the numbers directly
   # comparable with published values, e.g. "CCGT wet tower = 1.0 m3/MWh_el".
   #
@@ -835,18 +839,31 @@ sector:
   #         CONSUMPTION in the EU-27 (2011) was gas 0.53 + coal 1.54 +
   #         nuclear 2.44 = ~4.5 km3/yr (excl. hydro). Useful order-of-magnitude
   #         validation for the national totals.
-  # Reference efficiencies used for the "m3/MWh_el" figures below are the
+  # Reference efficiencies used for the workbook's "m3/MWh_el" figures are the
   # default technology-data values: OCGT 0.42, CCGT 0.59, coal 0.36, oil 0.35,
   # lignite 0.33, nuclear 0.33.
   water:
+    # v5 adds water after rooftop PV and all optional technologies exist.
+    # v6 (2026-11-04) scales monthly pressure per basin by the official annual
+    # target/reference change before node aggregation (see pressure_method).
+    # v4/v5 archives predate these corrections and must not be overwritten.
+    methodology_version: 6
+    # Process demand is identical to the non-CC twin, plus capture-island water.
+    process_intensity_inheritance:
+      biomass-to-methanol CC: biomass-to-methanol
+      biomass-to-methanol CC 2: biomass-to-methanol 2
+      biomass to liquid CC 2: biomass to liquid 2
+    # Reference-only: reconstruct heat equipment where native source data are
+    # missing; preserve recorded capacities and fixed electricity generation.
+    reference_heating_gap_policy: missing_data_only
     # Master switch for the water extension.
     #   enable: false              -> inert (identical to a plain PyPSA-Eur run)
     #   enable: true, avail: false -> track water only ("what would we use?")
     #   enable: true, avail: true  -> track AND cap water (scarcity scenarios)
     enable: true
-    # Cost of water supply [EUR/m^3]. Bookkeeping only: it prices the water-bus
-    # slack so shadow prices are expressible, it is NOT a scarcity price.
-    supply_cost: 0.5
+    # Cost of water supply [EUR/m^3]. Zero for bookkeeping;
+    # scarcity duals exist even with zero supply cost.
+    supply_cost: 0.0
     # Industrial process emissions are nodalised BY DEFAULT OFF so the CO2
     # system keeps its upstream single-EU-bus layout. Turning this on splits
     # `process emissions` into one bus per node, which matters for WATER because
@@ -863,267 +880,24 @@ sector:
     # `sector.co2_spatial` / `sector.co2_network` also imply this (they nodalise
     # the whole CO2 system instead), and then this switch is redundant.
     spatialise_process_emissions_cc: true
-    # ------------------------------------------------------------------
-    # withdrawal [m3 / MWh of bus1 OUTPUT] -- the literature convention.
-    # ------------------------------------------------------------------
-    withdrawal:
-      # Nuclear / natural gas from NREL/Macknick (gal/MWh x 0.00378541),
-      # cooling = TOWER. Values in brackets are the reported min-max.
-      #   nuclear, tower generic : 1101 [800-2600]   -> 4.167736
-      #   NG, tower, CCGT        :  255 [150-283]    -> 0.965280
-      #   NG, tower, steam (CHP) : 1203 [950-1460]   -> 4.553848
-      nuclear: 4.167736
-      CCGT: 0.965280
-      "urban central gas CHP": 4.553848
-      "urban central gas CHP CC": 4.553848   # + capture water, per tCO2; see CC note
-      # coal / oil / lignite / OCGT: absent from the NREL table -> previous
-      # estimates, UNSOURCED. Replace or remove before publication.
-      coal: 2.5        # [UNSOURCED]
-      oil: 2.0         # [UNSOURCED]
-      lignite: 2.6     # [UNSOURCED]
-      OCGT: 0.4        # [UNSOURCED] simple cycle, ~air-cooled, dispatches ~0
-      # CC note: a "<tech> CC" key repeats its non-CC twin's value on purpose.
-      # It covers the TURBINE / PROCESS cooling only; the capture island is
-      # added separately per tCO2 in `carbon_capture`, so the two ADD UP.
-      # methanol-fired turbines deliberately omitted (no citable source); the
-      # Allam cycle is kept but its value is an unsourced order-of-magnitude
-      # assumption -- remove if no source can be found.
-      "allam methanol": 0.3        # [ASSUMPTION - no source]
-      # --- hydrogen (per MWh of H2 OUTPUT; H2 = 120 MJ/kg LHV = 33.3333 MWh/t,
-      # the basis for the L/kg figures below; the model's electrolysis
-      # efficiency 0.6532 is an LHV efficiency, i.e. ~51 kWh/kg H2) ---------
-      # 30 L H2O/kg H2 (Nature Sustainability s41893-026-01771-5, ref 58).
-      # Plant-level (process + cooling), a much wider boundary than the ~18
-      # L/kg stoichiometric uptake used previously.
-      "H2 Electrolysis": 0.900   # 30 L/kg
-      # 20 L H2O/kg H2; unchanged, no new evidence for the fossil route.
-      "SMR": 0.60
-      "SMR CC": 0.60     # + capture water, per tCO2; see CC note
-      # 44.4 L H2O/kg H2
-      "solid biomass to hydrogen": 1.332
-      # --- synthesis ------------------------------------------------------
-      # Fischer-Tropsch and Sabatier are NET WATER PRODUCERS:
-      #   FT      : n CO + (2n+1) H2 -> CnH(2n+2) + n H2O
-      #   Sabatier: CO2 + 4 H2 -> CH4 + 2 H2O
-      # 0 is a FLOOR, not a credit: the model cannot return the co-produced
-      # water to the basin. A water-source port would be the refinement.
-      "Fischer-Tropsch": 0.0
-      "Fischer-Tropsch 2": 0.0
-      "Sabatier": 0.0
-      # e-methanol: 2.67-2.94 m3/t / 5.54 MWh/t -> 0.481949 / 0.506318 /
-      # 0.530686. "methanolisation 2" is the same plant on the `green methanol`
-      # bus; it must carry the SAME value or the twins diverge.
-      "methanolisation": 0.506318
-      "methanolisation 2": 0.506318
-      "Haber-Bosch": 0.3          # m3/MWh_NH3, synthesis cooling
-      # biomass gasification -> methanol: 5.88 t H2O/t methanol / 5.54 MWh/t
-      # -> 1.061372
-      "biogas to methanol": 1.061372
-      "biogas to methanol 2": 1.061372
-      "biogas to methanol CC": 1.061372    # + capture water, per tCO2
-      "biogas to methanol CC 2": 1.061372  # + capture water, per tCO2
-      "biomass-to-methanol": 1.061372
-      "biomass-to-methanol 2": 1.061372
-      # biomass gasification -> liquid: 1.59-1.66 m3/t / 12.4822 MWh/t (oil
-      # basis, 44.9 MJ/kg HHV) -> 0.127381 / 0.130185 / 0.132989
-      "biomass to liquid": 0.130185
-      "biomass to liquid 2": 0.130185
-      "biomass to liquid CC": 0.130185    # + capture water, per tCO2
-      # Direct air capture: aqueous sorbent ~1-7 m3/tCO2.
-      # S1364032120307978 gives 4.01 [2.00-6.83] m3/tCO2.
-      DAC: 4.01
-    # ------------------------------------------------------------------
-    # consumption [m3 / MWh of bus1 OUTPUT] -- water lost to the basin
-    # (withdrawal minus return flow).
-    # ------------------------------------------------------------------
-    consumption:
-      # NREL/Macknick TOWER values (gal/MWh x 0.00378541):
-      #   nuclear, tower generic : 672 [581-845]   -> 2.543796
-      #   NG, tower, CCGT        : 205 [130-300]   -> 0.776009
-      #   NG, tower, steam (CHP) : 826 [662-1170]  -> 3.126749
-      # NOTE the once-through boundary: it WITHDRAWS ~26x more but CONSUMES
-      # ~2.5x LESS than a tower plant (269 vs 672 gal/MWh). The tower value is
-      # used because it is the water-CONSUMING regime, hence the conservative
-      # choice for a consumption cap. The once-through row is recorded under
-      # `renewables.nuclear_once_through` for reference/sensitivity.
-      nuclear: 2.543796
-      CCGT: 0.776009
-      "urban central gas CHP": 3.126749
-      # CC twin = same turbine cooling; + capture water, per tCO2 (see CC note).
-      "urban central gas CHP CC": 3.126749
-      # coal / oil / lignite / OCGT / allam: not in the NREL table (UNSOURCED).
-      coal: 2.0
-      oil: 1.6
-      lignite: 2.1
-      OCGT: 0.2
-      "allam methanol": 0.2        # [ASSUMPTION - no source]
-      # 15 L H2O/kg H2 (Nature Sustainability ref 25). The two sources differ
-      # on the RETURN-FLOW share, not the gross abstraction: Nature implies 50%
-      # returned (30-15), the plant-level estimate 40% (28.95-17.5). Both are
-      # carried in the sensitivity band.
-      "H2 Electrolysis": 0.450
-      # 17.5 L H2O/kg H2; unchanged.
-      "SMR": 0.525
-      "SMR CC": 0.525    # + capture water, per tCO2
-      "solid biomass to hydrogen": 1.332   # 44.4 L H2O/kg H2
-      # FT and Sabatier are net water PRODUCERS; 0 is a floor, not a credit.
-      "Fischer-Tropsch": 0.0
-      "Fischer-Tropsch 2": 0.0
-      "Sabatier": 0.0
-      # e-methanol: same 2.67-2.94 m3/t as withdrawal (no return flow modelled)
-      "methanolisation": 0.506318
-      "methanolisation 2": 0.506318
-      "Haber-Bosch": 0.25
-      # biomass -> methanol: 5.88 t H2O/t, same as withdrawal
-      "biogas to methanol": 1.061372
-      "biogas to methanol 2": 1.061372
-      "biogas to methanol CC": 1.061372    # + capture water, per tCO2
-      "biogas to methanol CC 2": 1.061372  # + capture water, per tCO2
-      "biomass-to-methanol": 1.061372
-      "biomass-to-methanol 2": 1.061372
-      # biomass -> liquid: 1.59-1.66 m3/t -> 0.130185
-      "biomass to liquid": 0.130185
-      "biomass to liquid 2": 0.130185
-      "biomass to liquid CC": 0.130185    # + capture water, per tCO2
-      DAC: 4.01
-
-    # ------------------------------------------------------------------
-    # RENEWABLE technologies (same NREL/Macknick source). OFF BY DEFAULT.
-    # The hydropower factor (4491 [1425-18000] gal/MWh, in-stream & reservoir)
-    # is RESERVOIR EVAPORATION: an area-based surface flux apportioned to
-    # generation, NOT a cooling abstraction, so it is a boundary mismatch for a
-    # per-node cooling-water cap. It is also enormous -- at the median it would
-    # add 2872 (run-of-river) + 5749 (dam) = 8621 Mm3/yr, ~6.7x the whole
-    # current demand, concentrated in the Nordic/Alpine nodes where the caps are
-    # already tightest, and would very likely make the LP infeasible.
-    # Keep it OUT of the cap and discuss it separately as a water FOOTPRINT.
-    # geothermal: no such carrier exists in this run
-    #   (sector.enhanced_geothermal.enable = false).
-    # biopower: the biomass CHP already carries a steam-cycle coefficient under
-    #   `fuel_input_based`; applying both would double count.
-    # ------------------------------------------------------------------
+    # All technology low/average/high values and PV country factors are read
+    # from this editable workbook. No numeric intensity table is kept in YAML.
+    # Original sources, assumptions and excluded water footprints are in its
+    # README/source_notes/reference_only sheets.
+    intensity_file: data/water/parameters/water_intensities.xlsx
     renewables:
-      enable_renewables: false
-      # consumption only -- the source reports no withdrawal for these rows.
-      consumption:
-        "ror": 17.000276           # reservoir evaporation
-        "hydro": 17.000276
-        "geothermal": 0.056781
-        "biopower steam": 2.093332
-        "biogas power": 0.889571
-      # once-through nuclear, for reference/sensitivity only:
-      nuclear_once_through: {withdrawal: 167.882934, consumption: 1.018275}
-    # ------------------------------------------------------------------
-    # Fuel-input-based technologies [m3 / MWh of bus1 OUTPUT]: biomass CHP and
-    # waste CHP behave like coal steam cycles.
-    fuel_input_based:
-      withdrawal:
-        "urban central solid biomass CHP": 2.4
-        "urban central solid biomass CHP CC": 2.4  # + capture water, per tCO2
-        "biomass boiler": 0.0
-        "waste CHP": 2.4        # MSW steam cycle, similar to coal
-        "waste CHP CC": 2.4     # + capture water, per tCO2
-      consumption:
-        "urban central solid biomass CHP": 1.9
-        "urban central solid biomass CHP CC": 1.9  # + capture water, per tCO2
-        "biomass boiler": 0.0
-        "waste CHP": 1.9
-        "waste CHP CC": 1.9     # + capture water, per tCO2
-    # ------------------------------------------------------------------
-    # Carbon-capture water, charged PER TONNE OF CO2 CAPTURED rather than
-    # folded into each technology's coefficient. This is the SECOND HALF of the
-    # CC convention: the "<tech> CC" keys above cover the turbine / process
-    # cooling only, and this block adds the capture island on top, so the two
-    # ADD UP. A CC key equal to its non-CC twin is therefore intentional and the
-    # capture water is not missing.
-    # Charging per tCO2 means the demand is paid only when the model CHOOSES to
-    # capture, and scales with the capture rate across the whole CC fleet.
-    # The `co2 stored` port is located by bus CARRIER (its index differs per
-    # technology: 2, 3 or 4) and must have a POSITIVE efficiency; that sign test
-    # is what excludes CO2 *users* (Fischer-Tropsch, Sabatier, methanolisation).
-    #
-    # Post-combustion amine literature [per tCO2]:
-    #   withdrawal  ~1.5-2.5  (cooling + makeup)
-    #   consumption ~0.8-1.5  (stripper-condenser evaporation)
-    # Keep consumption <= withdrawal.
+      enable_renewables: false  # reservoir evaporation requires a separate treatment
     carbon_capture:
       enable: true
-      intensity:
-        withdrawal: 1.8
-        consumption: 1.0
-      # Excluded from the per-tCO2 charge:
-      #   DAC          -> is itself the capture unit; already has its own
-      #                   m3/tCO2 coefficient in `withdrawal`/`consumption`.
-      #   allam methanol -> CO2 capture is INHERENT to the oxyfuel cycle (the
-      #                   working fluid is CO2), not a separable add-on.
-      exclude_carriers:
-        - DAC
-        - allam methanol
-      # Optional per-carrier overrides of `intensity` (shallow-merged; keys must
-      # be model carriers), e.g.
-      #   by_carrier:
-      #     "urban central gas CHP CC": {withdrawal: 0.9, consumption: 0.6}
-      by_carrier: {}
-
-    # ------------------------------------------------------------------
-    # Existing (fixed-capacity) plants are single-bus Generators with no water
-    # port, so they are tracked post-hoc. Intensities are per MWh_el directly
-    # (Generator p is already electric output -- no efficiency conversion).
-    existing_generators:
-      nuclear:
-        # Same NREL/Macknick tower values as the nuclear Link.
-        withdrawal: 4.167736
-        consumption: 2.543796
-    # ------------------------------------------------------------------
-    # Solar-PV operational water (panel cleaning). PV is a single-bus Generator,
-    # so its demand is added directly to the monthly constraint in
-    # `custom_extra_functionality`, per MWh of PV GENERATED.
-    #
-    # SOURCE: peer-reviewed harmonisation of the PV water literature, per life
-    # -cycle stage [gal/MWh -> m3/MWh]. The OPERATIONS row (median 8.6, min
-    # 4.00, max 13.0) gives 0.0326 / 0.0151 / 0.0492 m3/MWh_el.
-    # BOUNDARY CAVEAT: that row is a life-cycle-inventory aggregate (washing
-    # plus staff, replacement, auxiliary power), whereas the thermal entries are
-    # direct operational withdrawals. withdrawal == consumption, which is
-    # plausible because most cleaning water evaporates or infiltrates on site.
-    # One-off construction (0.0178) + dismantling (0.0010) m3/MWh amortise to
-    # ~0.0006 m3/MWh_el/yr (<2%) and are excluded by default; see
-    # `include_construction_dismantling`.
+      exclude_carriers: [DAC, allam methanol]
     pv_cleaning:
       enable: true
-      # withdrawal == consumption in the source, so no return flow is modelled.
       withdraw_share: 1.0
       consumption_share: 1.0
-      # Base intensity = literature OPERATIONS median, before the country
-      # factor. COUNTRY FACTORS (1.00 = global median) scale it by expected
-      # soiling/washing intensity, because the source reports one global figure
-      # while European washing frequency spans roughly an order of magnitude
-      # (few washes in the north, 10-30/yr in the south). The PRODUCT stays
-      # inside the reported 0.0151-0.0492 m3/MWh_el range.
-      base_intensity: 0.032555
-      country_factor:          # unitless, 1.00 = global median
-        default: 1.00          # temperate Europe
-        ES: 1.5116              # -> 13.0 gal/MWh, at the reported maximum
-        MT: 1.5116
-        CY: 1.5116
-        GR: 1.5116
-        PT: 1.3837              # -> 11.9 gal/MWh
-        AL: 1.3837
-        MK: 1.3837
-        IT: 1.2907              # -> 11.1 gal/MWh
-        XK: 1.2907
-        ME: 1.3256
-        HR: 1.1977              # -> 10.3 gal/MWh
-        BG: 1.1977
-        RO: 1.1977
-        RS: 1.1977
-        BA: 1.1977
-        SI: 1.1047
-        HU: 1.0698
-      # Amortise and add the one-off construction + dismantling water.
       include_construction_dismantling: false
-      lifetime: 30             # years, used only when the switch above is true
-      carriers: ["solar", "solar-hsat", "solar rooftop"]
+      lifetime: 30
+      carriers: [solar, solar-hsat, solar rooftop]
+
     # ------------------------------------------------------------------
     # Monthly water availability constraint.
     # Caps the per-node monthly water use at the volume produced by the
@@ -1135,36 +909,36 @@ sector:
     # ------------------------------------------------------------------
 
     availability:
+      # Main case (2026-11-01): assume Aqueduct demand excludes thermal-power
+      # cooling. Constrain full modelled energy use; no 2020 water credit.
+      # This is a documented coverage assumption, not verified 2023 input scope.
+      # Other energy processes may overlap industrial demand; budget is a proxy.
+      # total: constrain full energy use with the CURRENT methodology version.
+      # incremental: sensitivity case subtracting a FIXED reference CSV.
+      # Frozen 2020 fleet/activity baseline, NOT 2050 surviving-asset dispatch.
+      # Baseline data must be prepared before running the incremental suite.
+      accounting: total
+      # The following reference fields are read only in incremental mode.
+      # Keep 2020 for historical comparison; it does not enlarge total caps.
+      baseline_year: 2020
+      baseline_file: resources/water/baselines/stock_2020_s_39_v6.csv
+      # Obtain monthly baseline use from a 2020 fixed-existing-stock dispatch run.
+      # 2020 is the selected current-system base year, not the machine's clock year.
+      baseline_activity_method: fixed_stock_optimization
       # Enforce the monthly per-node cap. Requires `water.enable: true`.
       # Set false to keep tracking without any limit (the counterfactual
-      # baseline for `scripts/water_scenario_analysis.py`).
+      # baseline for `scripts/water/water_scenario_analysis.py`).
       enable: true
-      potential_file: "resources/water_potentials_s_{clusters}_{planning_horizons}.csv"
-      # ---- WHICH QUANTITY IS CAPPED (independent switches) ----------------
-      # withdrawal and consumption are separate water buses and each can be
-      # capped alone. Both use the SAME monthly volume as their limit, so the
-      # only difference between them is which intensity is larger:
-      #
-      #   withdrawal > consumption for every technology (the gap is the return
-      #   flow), so capping BOTH makes WITHDRAWAL the binding one. Turning
-      #   withdrawal off hands the binding role to consumption -- a genuinely
-      #   different physical story:
-      #     consumption -> water lost to the basin (evaporation); the
-      #                    scarcity / ecological limit.
-      #     withdrawal  -> water abstracted and mostly RETURNED; a permitting /
-      #                    environmental-flow limit, not basin depletion.
-      #
-      # Generate all three combinations with:
-      #   python scripts/water_sensitivity.py config/config_water.yaml \
-      #       --generate -o config/water_sensitivity --constraint-modes
-      # (consumption_only / withdrawal_only / both). With both switches false
-      # the machinery is inert and a warning is logged at solve time.
+      # Budgets differ by pressure proxy: withdrawal uses bws, consumption bwd.
+      # Both are scenario constraints, not measured sector-specific allocations.
+      # If withdrawal <= its cap implies consumption <= its cap, the latter
+      # is redundant; near-identical both/withdrawal outcomes are expected.
       constrain_withdrawal: true
       constrain_consumption: true
       # Persist the dual of every binding monthly constraint into
       # `n.global_constraints` as a `water_<quantity>_limit_m<month>_<bus>` row
       # (mu in EUR/m^3, negative for a binding '<=' cap). PyPSA can only store a
-      # scalar dual this way. Read with scripts/water_shadow_prices.py.
+      # scalar dual this way. Read with scripts/water/water_shadow_prices.py.
       shadow_prices: true
       # --- data source -----------------------------------------------------
       # 'era5_aqueduct': ERA5 runoff for the absolute level and monthly shape
@@ -1173,153 +947,79 @@ sector:
       #   transit water and cannot be summed over nested sub-basins).
       # 'synthetic': placeholder, do not publish.
       data_source: era5_aqueduct
-      aqueduct_file: "data/Aqueduct40_waterrisk_download_Y2023M07D05/CVS/Aqueduct40_future_annual_y2023m07d05.csv"
-      hybas_file: "data/hybas_eu_lev01-12_v1c/hybas_eu_lev{level:02d}_v1c.shp"
+      aqueduct_file: "data/water/raw/aqueduct40/CVS/Aqueduct40_future_annual_y2023m07d05.csv"
+      hybas_file: "data/water/raw/hydrobasins/hybas_eu_lev{level:02d}_v1c.shp"
       hybas_level: 6
       # Aqueduct scenario (WRI data dictionary): bau = SSP3-RCP7.0,
       # opt = SSP1-RCP2.6, pes = SSP5-RCP8.5; years 30/50/80.
       #
-      # Baseline is `opt50`: the energy scenarios are net-zero in 2050, and
-      # `opt` (SSP1-RCP2.6) is the consistent socio-economic/climate pathway.
-      # `bau50`/`pes50` are deliberately NOT used -- pairing a net-zero energy
-      # system with a high-emission climate pathway is internally inconsistent.
-      # Note the climate factor is small either way (2050/2030 ratio: median
-      # 1.02, p10 0.84, p90 1.21), so it is held fixed rather than scanned.
+      # opt50 is the reference pathway; bau50 and pes50 are sensitivity cases.
+      # Use a same-pathway 2030 reference. reference_scenario is the COMMON
+      # reference of both future terms:
+      #   k        = {scenario}_ba / {reference}_ba        (blue water)
+      #   pressure = historical month x {scenario}_ws|wd / {reference}_ws|wd
+      # i.e. 2013 runoff and 1979-2019 monthly pressure stand for the 2030
+      # state, and both change over 2030-2050. Aqueduct 4.0 publishes no
+      # historical BA, so a historical (2019) reference is not available for k.
+      # Not a bias-corrected absolute 2050 hydrological forecast.
       scenario: opt50
-      reference_scenario: bau30
+      reference_scenario: opt30
       ba_max_cm_per_year: 2000     # drop implausible outlet-sub-basin fluxes
+      climate_factor_bounds: [0.25, 4.0]  # explicit sensitivity assumption, not a data confidence interval
       # --- freshwater accounting -------------------------------------------
-      # Environmental-flow reserve: fraction of runoff that must stay in-stream
-      # (EU WFD, navigation). 0.50 -> only half may be abstracted at all.
+      # Assumed environmental-flow reserve; this uniform fraction is a study
+      # parameter, not a measured ecological requirement or uniform legal rate.
+      # 0.50 -> only half the local runoff enters the proxy budget.
       #
       # This is the single biggest lever on the whole constraint: availability
       # is LINEAR in (1 - EF), so 0.50 vs 0.70 changes the resource by 5/3.
       # Baseline 0.50, sensitivity 0.30 / 0.70, via
-      #   python scripts/water_sensitivity.py config/config_water.yaml \
+      #   python scripts/water/water_sensitivity.py config/config_water.yaml \
       #       --availability --avail-group both
       # (the EF value is baked into the potentials CSV, NOT resolved at run
-      # time, so each variant needs its own run.prefix).
+      # time, so each variant needs isolated resource paths).
       environmental_flow_share: 0.50
-      # Other-sector competition: the share of the renewable resource ALREADY
-      # claimed by agriculture, households and industry. Aqueduct provides two
-      # monthly fields and they measure different things:
-      #   bws = withdrawal  / available  (gross abstraction share)
-      #   bwd = consumption / available  (net depletion share)
-      # Since the model caps BOTH quantities separately, each cap is compared
-      # against the field built from the SAME quantity, so the two sides of the
-      # inequality describe the same thing:
-      #   withdrawal  cap -> bws
-      #   consumption cap -> bwd
-      # `bws` >= `bwd` always (withdrawal >= consumption), so the withdrawal
-      # limit is the more conservative of the two.
-      #
-      # A plain string (e.g. `bws`) is also accepted and forces that field for
-      # BOTH quantities, which is useful for a deliberate conservative run.
+      # Pressure is a proxy for competition, NOT measured other-sector demand.
+      # Keep the historical 1% floor as an explicit sensitivity assumption.
+      stress_cap: 0.99
+      # Identity mapping; alternative mappings require separate validation.
+      stress_exponent: 1.0
+      # Aqueduct aggregates four demand categories including industry. The main
+      # case assumes thermal-power cooling is excluded; complete non-energy
+      # coverage is NOT established. This switch enables a proxy discount,
+      # not a measured mass-balance debit for other sectors.
+      # bws: total gross demand / available blue water;
+      # bwd: total consumption / available blue water.
       include_other_sector_demand: true
       competition_field:
         withdrawal: bws
         consumption: bwd
-      aqueduct_monthly_file: "data/Aqueduct40_waterrisk_download_Y2023M07D05/CVS/Aqueduct40_baseline_monthly_y2023m07d05.csv"
-      # Cap on the remaining water the energy sector may take; 1.0 = everything
-      # not needed in-stream and not claimed by others. Kept at 1.0 and NOT
-      # scanned: `bws`/`bwd` already quantify what other sectors claim, so a
-      # second discount here would double count. Any energy-internal allocation
-      # is exactly what the model solves for.
+      aqueduct_monthly_file: "data/water/raw/aqueduct40/CVS/Aqueduct40_baseline_monthly_y2023m07d05.csv"
+      # Future monthly pressure per HydroBASINS sub-basin, then area-weighted:
+      #   S(b,m) = min(S_hist(b,m) * A_scenario(b) / A_reference(b), 1)
+      # The 9999 extreme sentinel counts as 1 (fully used), never as a number.
+      # Written into every budget row; tables built otherwise are refused.
+      pressure_method: basin_annual_change_ratio
+      # WRI Aqueduct 4.0 Technical Note (2023), temporal aggregation, pp. 7-8.
+      # These describe the source, not a conversion of pressure to 2020 observations.
+      aqueduct_metadata:
+        dataset_release: "2023-07-05"
+        historical_period: [1979, 2019]
+        baseline_target_year: 2019
+        baseline_method: "10-year trailing moving average and Theil-Sen trend regression"
+      # Optional allocation parameter, not identifiable from pressure data.
+      # Leave at 1 and report the proxy/EF assumptions explicitly.
       energy_sector_share: 1.0
       # Also build an EU-level water bus for technologies sitting on the EU bus.
       include_eu_bus: true
-      # Fall back to a synthetic placeholder if the potentials file is missing.
-      synthetic_fallback: true
+      # Abort on real-data errors; synthetic data are for pipeline demos only.
+      synthetic_fallback: false
 
-    # ------------------------------------------------------------------
-    # PARAMETER-UNCERTAINTY / SENSITIVITY ANALYSIS for the intensities above.
-    #
-    # Every coefficient above is a point estimate; each carries a real range
-    # (cooling system, plant vintage, load factor, climate). `level` selects
-    # which value is used to BUILD the network:
-    #   low / average / high, where `average` reproduces the tables EXACTLY.
-    # Entries with no explicit range under `ranges` fall back to a uniform
-    # +/-`magnitude` perturbation.
-    #
-    #   python scripts/water_sensitivity.py config/config_water.yaml            # show
-    #   python scripts/water_sensitivity.py config/config_water.yaml \
-    #       --generate -o config/water_sensitivity                             # emit configs
-    #   python scripts/water_sensitivity_compare.py low=... average=... high=...
-    # ------------------------------------------------------------------
+    # Select one of the three explicit Excel columns. The middle value is a
+    # declared central estimate, not an automatically calculated midpoint.
+    # No fallback percentage is applied to spreadsheet data.
     sensitivity:
-      level: average          # low | average | high
-      magnitude: 0.30         # fallback band when no explicit range is given
-      ranges:
-        # ---- thermal power: NREL bands (gal/MWh x 0.00378541), tower rows.
-        # Nuclear once-through consumption (269, 100-400 gal/MWh -> 1.018275) is
-        # a separate regime, see `renewables.nuclear_once_through`.
-        CCGT:               {withdrawal: {low: 0.567812, average: 0.965280, high: 1.071271},
-                             consumption: {low: 0.492103, average: 0.776009, high: 1.135623}}
-        OCGT:               {withdrawal: {low: 0.2, average: 0.4, high: 0.7},
-                             consumption: {low: 0.1, average: 0.2, high: 0.4}}
-        coal:               {withdrawal: {low: 1.5, average: 2.5, high: 4.0},
-                             consumption: {low: 1.2, average: 2.0, high: 3.2}}
-        lignite:            {withdrawal: {low: 1.6, average: 2.6, high: 4.2},
-                             consumption: {low: 1.3, average: 2.1, high: 3.4}}
-        oil:                {withdrawal: {low: 1.2, average: 2.0, high: 3.2},
-                             consumption: {low: 1.0, average: 1.6, high: 2.6}}
-        nuclear:            {withdrawal: {low: 3.028328, average: 4.167736, high: 9.842066},
-                             consumption: {low: 2.199323, average: 2.543796, high: 3.198671}}
-        # gas steam turbine / CHP
-        "urban central gas CHP": {
-                             withdrawal: {low: 3.596140, average: 4.553848, high: 5.526699},
-                             consumption: {low: 2.505941, average: 3.126749, high: 4.428930}}
-        "urban central gas CHP CC": {
-                             withdrawal: {low: 3.596140, average: 4.553848, high: 5.526699},
-                             consumption: {low: 2.505941, average: 3.126749, high: 4.428930}}
-        # ---- hydrogen / synthesis (H2 = 33.3333 MWh/t, see the tables above)
-        # Electrolysis bands are SOURCE-DERIVED, not a uniform placeholder:
-        # withdrawal 25.7-32.2 L/kg with the midpoint at the citable 30.0 L/kg;
-        # consumption spans the sources' disagreement on return flow
-        # (Nature 15 L/kg = 50% returned vs 17.5 L/kg = 40% returned).
-        "H2 Electrolysis":  {withdrawal: {low: 0.771, average: 0.900, high: 0.966},
-                             consumption: {low: 0.450, average: 0.450, high: 0.525}}
-        SMR:                {withdrawal: {low: 0.60, average: 0.60, high: 0.60},
-                             consumption: {low: 0.525, average: 0.525, high: 0.525}}
-        "SMR CC":           {withdrawal: {low: 0.60, average: 0.60, high: 0.60},
-                             consumption: {low: 0.525, average: 0.525, high: 0.525}}
-        "solid biomass to hydrogen": {
-                             withdrawal: {low: 1.332, average: 1.332, high: 1.332},
-                             consumption: {low: 1.332, average: 1.332, high: 1.332}}
-        # net water producers -> fixed at 0
-        "Fischer-Tropsch":  {withdrawal: {low: 0.0, average: 0.0, high: 0.0},
-                             consumption: {low: 0.0, average: 0.0, high: 0.0}}
-        "Sabatier":         {withdrawal: {low: 0.0, average: 0.0, high: 0.0},
-                             consumption: {low: 0.0, average: 0.0, high: 0.0}}
-        # e-methanol: 2.67 / 2.805 / 2.94 m3 per tonne (5.54 MWh/t)
-        "methanolisation":  {withdrawal: {low: 0.481949, average: 0.506318, high: 0.530686},
-                             consumption: {low: 0.481949, average: 0.506318, high: 0.530686}}
-        "methanolisation 2": {withdrawal: {low: 0.481949, average: 0.506318, high: 0.530686},
-                             consumption: {low: 0.481949, average: 0.506318, high: 0.530686}}
-        # biomass -> liquid: 1.59 / 1.625 / 1.66 m3/t (12.4822 MWh/t)
-        "biomass to liquid": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
-                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
-        "biomass to liquid 2": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
-                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
-        "biomass to liquid CC": {withdrawal: {low: 0.127381, average: 0.130185, high: 0.132989},
-                             consumption: {low: 0.127381, average: 0.130185, high: 0.132989}}
-        "Haber-Bosch":      {withdrawal: {low: 0.2, average: 0.3, high: 0.5},
-                             consumption: {low: 0.15, average: 0.25, high: 0.4}}
-        # DAC: aqueous sorbent ~2.0-6.8 m3/tCO2
-        DAC:                {withdrawal: {low: 2.00, average: 4.01, high: 6.83},
-                             consumption: {low: 2.00, average: 4.01, high: 6.83}}
-      # carbon capture, per tCO2 captured
-      carbon_capture:
-        withdrawal:  {low: 1.5, average: 1.8, high: 2.5}
-        consumption: {low: 0.8, average: 1.0, high: 1.5}
-      # PV cleaning: literature OPERATIONS min / median / max (gal/MWh)
-      pv_cleaning:
-        base_intensity: {low: 0.01514164, average: 0.032555, high: 0.04920905}
-      # existing fixed nuclear fleet (same NREL bands as the Link)
-      existing_generators:
-        nuclear:
-          withdrawal:  {low: 3.028328, average: 4.167736, high: 9.842066}
-          consumption: {low: 2.199323, average: 2.543796, high: 3.198671}
+      level: average  # low | average | high
 
   industry_t:  # heat supply industry
     endogen: true  # if heat supply for industry should be enodgenously optimised
@@ -1548,7 +1248,7 @@ clustering:
       ramp_limit_down: max
   temporal: #{false,``nH``; i.e. 2H-6H}
     resolution_elec: false
-    resolution_sector: 200H
+    resolution_sector: 1h  # Formal default; diagnostic configs explicitly use 168h.
 
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#adjustments
 adjustments: #Multiply original value with given factor
@@ -1571,7 +1271,7 @@ solving:
     skip_iterations: true
     rolling_horizon: false
     seed: 123
-    custom_extra_functionality: "../data/custom_extra_functionality.py"
+    custom_extra_functionality: "../scripts/water/custom_extra_functionality.py"
     # io_api: "direct"  # Increases performance but only supported for the highs and gurobi solvers
     # options that go into the optimize function
     track_iterations: false

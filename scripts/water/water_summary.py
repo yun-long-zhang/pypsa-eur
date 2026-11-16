@@ -27,6 +27,11 @@ are accounted for *after* the solve from their metered generation, and added to
 the totals.
 """
 
+if __package__:
+    from ._bootstrap import REPO, STUDY
+else:
+    from _bootstrap import REPO, STUDY
+
 import logging
 
 import matplotlib.pyplot as plt
@@ -137,36 +142,32 @@ def existing_generator_water(n: pypsa.Network, existing_cfg: dict) -> pd.DataFra
     pd.DataFrame
         Index = node location, columns = ['withdrawal', 'consumption'] [m^3].
     """
-    if not existing_cfg:
-        return pd.DataFrame(columns=["withdrawal", "consumption"], dtype=float)
+    # The solved network is authoritative: sensitivity levels are resolved at
+    # build time, while the literal config still contains average coefficients.
+    # Fall back only for legacy networks without the stored intensity columns.
+    from water.water_intensities import resolve_water_intensities
 
-    p = n.generators_t["p"]
+    meta_water = (n.meta or {}).get("sector", {}).get("water", {})
+    columns = [f"water_existing_{q}_intensity" for q in ("withdrawal", "consumption")]
+    fallback = (resolve_water_intensities(meta_water, snapshot=(n.meta or {}).get("water_intensity_snapshot"))
+                .get("existing_generators", existing_cfg)) if not set(columns).issubset(n.generators) else {}
+    p = n.generators_t.p
     w = n.snapshot_weightings.generators
-    rows = []
-    for carrier, inten in existing_cfg.items():
-        gen_i = n.generators.index[n.generators.carrier == carrier]
-        if gen_i.empty:
-            logger.warning(
-                "Water: no existing generators with carrier '%s'; skipped.", carrier
-            )
-            continue
-        loc = n.generators.loc[gen_i, "bus"].map(n.buses.location)
-        for name in gen_i:
-            # generators_t['p'] holds per-snapshot values -> weight by hours to
-            # get annual generation (MWh_el).
-            gen_h = float((p[name] * w).sum()) if name in p.columns else 0.0
-            rows.append(
-                {
-                    "location": loc[name],
-                    "carrier": carrier,
-                    "withdrawal": gen_h * inten.get("withdrawal", 0.0),
-                    "consumption": gen_h * inten.get("consumption", 0.0),
-                }
-            )
-    if not rows:
-        return pd.DataFrame(columns=["withdrawal", "consumption"], dtype=float)
-    df = pd.DataFrame(rows)
-    return df.groupby("location")[["withdrawal", "consumption"]].sum()
+    loc = n.generators.bus.map(n.buses.location)
+    out = {}
+    for quantity in ("withdrawal", "consumption"):
+        col = f"water_existing_{quantity}_intensity"
+        if col in n.generators:
+            intensity = n.generators[col].fillna(0.0)
+        else:
+            intensity = n.generators.carrier.map(
+                {c: v.get(quantity, 0.0) for c, v in fallback.items()}
+            ).fillna(0.0)
+        gi = intensity.index[intensity != 0].intersection(p.columns)
+        volume = p[gi].mul(w, axis=0).sum() * intensity.loc[gi]
+        out[quantity] = volume.groupby(loc.reindex(gi)).sum()
+    return pd.DataFrame(out).fillna(0.0)
+
 
 
 def split_link_water_by_tech(n: pypsa.Network) -> pd.DataFrame:
@@ -253,27 +254,7 @@ def pv_cleaning_water(n: pypsa.Network) -> pd.DataFrame:
 
 def existing_water_by_node(n: pypsa.Network, existing_cfg: dict) -> pd.DataFrame:
     """Node-indexed water use of existing fixed generators (see below)."""
-    if not existing_cfg:
-        return pd.DataFrame(columns=["withdrawal", "consumption"], dtype=float)
-
-    w = n.snapshot_weightings.generators
-    loc = n.generators["bus"].map(n.buses.location)
-    p = n.generators_t["p"]
-    rows = []
-    for carrier, inten in existing_cfg.items():
-        gi = n.generators.index[n.generators.carrier == carrier]
-        if gi.empty:
-            continue
-        for quantity in ("withdrawal", "consumption"):
-            inten_v = float(inten.get(quantity, 0.0))
-            if not inten_v:
-                continue
-            vol = p[gi].mul(w, axis=0).sum() * inten_v
-            vol.index = loc.loc[gi]
-            rows.append(vol.groupby(level=0).sum().rename(quantity))
-    if not rows:
-        return pd.DataFrame(columns=["withdrawal", "consumption"], dtype=float)
-    return pd.concat(rows, axis=1).fillna(0.0)
+    return existing_generator_water(n, existing_cfg)
 
 
 def capture_water_by_tech(n: pypsa.Network) -> pd.DataFrame:

@@ -9,6 +9,9 @@ import os, sys, glob
 
 path = workflow.source_path("../scripts/_helpers.py")
 sys.path.insert(0, os.path.dirname(path))
+# source_path may point into Snakemake's cache, where sibling Python packages
+# are absent. Import project packages from the actual checkout as well.
+sys.path.insert(0, os.path.join(workflow.basedir, "scripts"))
 
 from _helpers import validate_checksum, update_config_from_wildcards
 from snakemake.utils import update_config
@@ -111,6 +114,44 @@ def input_custom_extra_functionality(w):
     if path:
         return os.path.join(os.path.dirname(workflow.snakefile), path)
     return []
+
+
+def input_water_sources(w):
+    """Track real hydrology inputs so edited data invalidate water potentials."""
+    from water.build_water_potentials import hydrology_source_paths
+    avail = config_provider("sector", "water", "availability", default={})(w) or {}
+    return [str(p) for p in hydrology_source_paths(avail)]
+
+
+def water_resources(filename):
+    """Always isolate processed water inputs by run and scenario."""
+    return "resources/water/model_inputs/" + RDIR + filename
+
+
+def input_water_intensities(w):
+    """Excel changes must invalidate the prepared network and solver input."""
+    from water.water_intensities import intensity_path
+    water = config_provider("sector", "water", default={})(w) or {}
+    if water.get("enable", False) and water.get("intensity_file"):
+        return str(intensity_path(water["intensity_file"]))
+    return []
+
+
+def input_water_baseline(w):
+    avail = config_provider("sector", "water", "availability", default={})(w) or {}
+    if avail.get("accounting", "total") != "incremental":
+        return []
+    path = avail.get("baseline_file")
+    if not path:
+        raise ValueError("Incremental water accounting requires availability.baseline_file")
+    return path
+
+
+def input_reference_powerplants(w):
+    ref = config_provider("sector", "water", "reference_run", default={})(w) or {}
+    if ref.get("enable", False) and ref.get("stock_file"):
+        return ref["stock_file"]
+    return resources("powerplants_s_{clusters}.csv")
 
 
 def has_internet_access(url: str = "https://www.zenodo.org", timeout: int = 3) -> bool:

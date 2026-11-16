@@ -239,7 +239,7 @@ rule make_water_summary:
     conda:
         "../envs/environment.yaml"
     script:
-        "../scripts/water_summary.py"
+        "../scripts/water/water_summary.py"
 
 
 rule make_water_shadow_prices:
@@ -273,7 +273,7 @@ rule make_water_shadow_prices:
     conda:
         "../envs/environment.yaml"
     script:
-        "../scripts/water_shadow_prices.py"
+        "../scripts/water/water_shadow_prices.py"
 
 
 rule make_global_summary:

@@ -237,6 +237,8 @@ The PyPSA-Eur workflow is continuously tested for Linux, macOS and Windows (WSL 
    configuration
    foresight
    costs
+   water_methodology
+   water_review_v5
 
 .. toctree::
    :hidden:

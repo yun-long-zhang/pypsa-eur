@@ -662,7 +662,9 @@ def add_carrier_buses(
     )
 
     fossils = ["coal", "gas", "oil", "lignite"]
-    if options["fossil_fuels"] and carrier in fossils:
+    # Nuclear Links consume uranium too. A cyclic fuel Store cannot supply
+    # net energy; uranium imports remain available independently of fossil use.
+    if carrier == "uranium" or (options["fossil_fuels"] and carrier in fossils):
         suffix = ""
 
         if carrier == "oil" and cf_industry["oil_refining_emissions"] > 0:
@@ -1386,6 +1388,7 @@ def add_water_tracking(
     spatial,
     withdrawal_potentials_file=None,
     consumption_potentials_file=None,
+    budget_table_file=None,
 ):
     """
     Attach per-node water buses (withdrawal & consumption) to water-consuming
@@ -1445,9 +1448,18 @@ def add_water_tracking(
     # Overlay the sensitivity level (low / average / high) onto the point
     # estimates in the config tables. `average` reproduces them exactly, so this
     # is a no-op for a normal run.
-    from water_intensities import resolve_water_intensities
+    from water.water_intensities import resolve_water_intensities
 
     water_cfg = resolve_water_intensities(water_cfg)
+    if water_cfg.get("_intensity_snapshot"):
+        n.meta["water_intensity_snapshot"] = water_cfg["_intensity_snapshot"]
+    process_map = {**water_cfg.get("withdrawal", {}),
+                   **water_cfg.get("fuel_input_based", {}).get("withdrawal", {})}
+    uncovered = [c for c in n.links.carrier.unique()
+                 if " CC" in c and c not in process_map
+                 and process_map.get(c.replace(" CC", ""), 0.) > 0]
+    if uncovered:
+        raise ValueError(f"CC process water not configured for {uncovered}; add explicit intensities or process_intensity_inheritance")
     if water_cfg.get("sensitivity", {}).get("level", "average") != "average":
         logger.info(
             "Water: using sensitivity level '%s' for the intensity tables.",
@@ -1493,7 +1505,7 @@ def add_water_tracking(
     # is enforced separately (e_sum_max in the base case, or the monthly
     # constraint columns below). A sane finite p_nom also keeps the LP well
     # conditioned (1e12 caused "excessively large bounds" and sub-optimal solves).
-    supply_cost = water_cfg.get("supply_cost", 0.5)
+    supply_cost = water_cfg.get("supply_cost", 0.0)
     supply_p_nom = water_cfg.get("supply_p_nom", 1e7)  # m^3/h
     n.add(
         "Generator",
@@ -1528,6 +1540,8 @@ def add_water_tracking(
         "withdrawal": withdrawal_potentials_file,
         "consumption": consumption_potentials_file,
     }
+    if avail_cfg.get("enable", False) and not all(limit_files.values()):
+        raise ValueError("Water availability enabled but a quantity's potential file is missing")
     if avail_cfg.get("enable", False) and any(limit_files.values()):
         # quantity -> (column prefix, generator index of its supply slack)
         quantity_specs = {
@@ -1544,57 +1558,32 @@ def add_water_tracking(
         # `constrain_withdrawal` / `constrain_consumption` are applied later in
         # custom_extra_functionality.
         #
-        # Deliberate: the prepared network lives at a SHARED path (resources/ is
-        # not namespaced per run), so conditioning these columns on the solve-time
-        # switches would make the shared file depend on which switch combination
-        # ran last. Comparing "consumption only" vs "withdrawal only" vs "both"
-        # would then silently reuse stale columns. Attaching both keeps the
-        # prepared network identical across all switch combinations, so the
-        # comparison only ever differs in the constraints actually added.
+        # Store both quantities so solve-time cap switches never remove the
+        # coefficients needed by accounting. v2 additionally isolates each
+        # prepared network and its source budgets by experiment.
         for m in range(1, 13):
             n.generators[f"water_consumption_limit_{m}"] = np.nan
             n.generators[f"water_withdrawal_limit_{m}"] = np.nan
 
         for quantity, (col_prefix, supply_gen) in quantity_specs.items():
             path = limit_files[quantity]
-            if not path:
-                logger.warning(
-                    "Water: no %s availability file given; its monthly limit "
-                    "columns stay NaN and that constraint will be a no-op.",
-                    quantity,
-                )
-                continue
-
-            avail = pd.read_csv(path, index_col=0)
-            avail.columns = [int(c) for c in avail.columns]
+            if budget_table_file:
+                from water.model_inputs import read_budget_table
+                avail = read_budget_table(budget_table_file, quantity, all_locs, avail_cfg)
+            else:
+                # Compatibility for older prepared-network tools; the native
+                # workflow always supplies the audited long table.
+                avail = pd.read_csv(path, index_col=0)
+                avail.columns = [int(c) for c in avail.columns]
             # Align to the water buses actually built (nodes, plus 'EU' when the
             # EU-level bus is enabled).
             avail = avail.reindex(all_locs)
-            if avail.isna().all(axis=None):
-                logger.warning(
-                    "Water: availability file %s has no matching nodes; %s monthly "
-                    "limit columns not set.",
-                    path,
-                    quantity,
-                )
-                continue
-
-            # Guard against a silently unconstrained bus: if a water bus exists
-            # but has no availability row (e.g. a missing 'EU' aggregate row in
-            # the potentials file), its monthly limit column stays NaN and
-            # custom_extra_functionality skips it -- turning that bus into an
-            # unlimited water source.
-            unconstrained = avail.index[avail.isna().all(axis=1)].tolist()
-            if unconstrained:
-                logger.warning(
-                    "Water: %d %s water bus(es) have NO availability row and will "
-                    "be left UNCONSTRAINED: %s. Check that %s contains an "
-                    "aggregate row for '%s'.",
-                    len(unconstrained),
-                    quantity,
-                    unconstrained[:6],
-                    path,
-                    "EU",
+            if (not set(range(1, 13)).issubset(avail.columns)
+                    or not np.isfinite(avail.to_numpy(dtype=float)).all()
+                    or (avail.to_numpy(dtype=float) < 0).any()):
+                raise ValueError(
+                    f"Water availability {path} must contain finite nonnegative "
+                    "limits for all water nodes and all 12 months"
                 )
             for m in range(1, 13):
                 if m in avail.columns:
@@ -1609,7 +1598,7 @@ def add_water_tracking(
                 quantity,
             )
 
-    def attach(link_index, withdrawal_intensity, consumption_intensity):
+    def attach(link_index, withdrawal_intensity, consumption_intensity, basis="output"):
         """
         Attach water ports to a set of Links.
 
@@ -1621,8 +1610,7 @@ def add_water_tracking(
             water[m^3 / MWh_input] = intensity[m^3 / MWh_output] * efficiency1
 
         (multiplying, not dividing: 1 MWh of input yields ``efficiency1`` MWh of
-        output). Links whose bus1 efficiency is not a positive number (e.g. DAC,
-        whose second port is a heat sink) are used on the input basis unchanged.
+        output). DAC instead uses an explicit captured-CO2 mass basis.
 
         Links whose output (bus1) resolves to a location without a per-node
         water bus (e.g. EU-level plants such as a single EU ammonia/H2 bus) are
@@ -1636,19 +1624,19 @@ def add_water_tracking(
         loc = n.links.loc[link_index, "bus1"].map(n.buses.location)
 
         # keep only links whose location actually has water buses built
-        valid = loc.isin(nodes) | (loc == "EU")
+        valid = loc.isin(all_locs)
         if not valid.all():
             skipped = link_index[~valid]
-            logger.warning(
-                "Water: skipping %d link(s) without a node-level water bus "
-                "(e.g. %s) - their water use is not tracked.",
-                len(skipped),
-                list(skipped[:3]),
-            )
-            link_index = link_index[valid]
-            loc = loc[valid]
-            if link_index.empty:
-                return
+            raise ValueError(f"Water-consuming links have no local water bus: {skipped.tolist()}")
+
+        for port in (5, 6):
+            if f"bus{port}" not in n.links:
+                continue
+            buses = n.links.loc[link_index, f"bus{port}"]
+            occupied = buses.ne("") & buses.notna() & ~buses.map(n.buses.carrier).isin(
+                ["water withdrawal", "water consumption"])
+            if occupied.any():
+                raise ValueError(f"Cannot overwrite occupied bus{port} for water tracking: {buses[occupied].index.tolist()}")
 
         # per-MWh_output -> per-MWh_input conversion factor
         eff1 = pd.to_numeric(
@@ -1657,7 +1645,18 @@ def add_water_tracking(
             else n.links.loc[link_index, "efficiency"],
             errors="coerce",
         )
-        scale = eff1.where(eff1 > 0, 1.0).fillna(1.0)
+        if basis == "captured_co2":
+            scale = pd.Series(np.nan, index=link_index)
+            for asset in link_index:
+                for k in range(2, 10):
+                    bus = n.links.at[asset, f"bus{k}"] if f"bus{k}" in n.links else ""
+                    if bus in n.buses.index and n.buses.at[bus, "carrier"] == "co2 stored":
+                        scale.at[asset] = n.links.at[asset, f"efficiency{k}"]
+                        break
+        else:
+            scale = eff1
+        if not np.isfinite(scale).all() or not scale.gt(0).all():
+            raise ValueError(f"Water: invalid {basis} conversion for {link_index.tolist()}")
 
         # target water buses (node-level, or the EU aggregate for EU-located links)
         wd_bus = loc + " water"
@@ -1686,7 +1685,7 @@ def add_water_tracking(
                 "Water: no links with carrier '%s' found; skipping.", tech
             )
             continue
-        attach(link_index, w_int, c_int)
+        attach(link_index, w_int, c_int, basis="captured_co2" if tech == "DAC" else "output")
 
     # ---- fuel-input-based technologies --------------------------------------
     fuel_cfg = water_cfg.get("fuel_input_based", {})
@@ -1790,18 +1789,22 @@ def add_water_tracking(
             "carriers", ["solar", "solar-hsat", "solar rooftop"]
         )
         base_int = float(pv_cfg.get("base_intensity", 0.0326))
+        base_consumption = float(pv_cfg.get("base_consumption_intensity", base_int))
         factors = pv_cfg.get("country_factor", {}) or {}
         default_factor = float(factors.get("default", 1.0))
         wd_share = float(pv_cfg.get("withdraw_share", 1.0))
         cs_share = float(pv_cfg.get("consumption_share", 1.0))
         # optional one-off (construction + dismantling), amortised over lifetime
         one_off = 0.0
+        one_off_consumption = 0.0
         if pv_cfg.get("include_construction_dismantling", False):
             lifetime = float(pv_cfg.get("lifetime", 30))
             one_off = float(
                 pv_cfg.get("construction_intensity", 0.0178)
             ) + float(pv_cfg.get("dismantling_intensity", 0.0010))
             one_off /= lifetime
+            one_off_consumption = (float(pv_cfg.get("construction_consumption_intensity", pv_cfg.get("construction_intensity", .0178)))
+                                  + float(pv_cfg.get("dismantling_consumption_intensity", pv_cfg.get("dismantling_intensity", .0010)))) / lifetime
         n_pv = 0
         for carrier in pv_carriers:
             gi = n.generators.index[n.generators.carrier == carrier]
@@ -1819,7 +1822,8 @@ def add_water_tracking(
                 inten * wd_share
             )
             n.generators.loc[gi, "water_cleaning_consumption_intensity"] = (
-                inten * cs_share
+                (countries.map(lambda c: base_consumption * float(factors.get(c, default_factor))).to_numpy()
+                 + one_off_consumption) * cs_share
             )
             n_pv += len(gi)
         logger.info(
@@ -8661,21 +8665,6 @@ if __name__ == "__main__":
     if options["dac"]:
         add_dac(n, costs)
 
-    # Water-consumption tracking (research extension). Must run after all
-    # water-consuming technologies (generation, H2, SMR, biomass, DAC, waste
-    # heat) have been added to the network.
-    add_water_tracking(
-        n,
-        costs,
-        options,
-        spatial,
-        withdrawal_potentials_file=(
-            snakemake.input.get("water_potentials_withdrawal") or None
-        ),
-        consumption_potentials_file=(
-            snakemake.input.get("water_potentials_consumption") or None
-        ),
-    )
 
     if not options["electricity_transmission_grid"]:
         decentral(n)
@@ -8783,7 +8772,31 @@ if __name__ == "__main__":
         n, snakemake.params["adjustments"], investment_year
     )
 
+    # Run after ALL technologies and network transformations, including rooftop
+    # PV in insert_electricity_distribution_grid and optional Allam/EGS plants.
+    add_water_tracking(
+        n,
+        costs,
+        options,
+        spatial,
+        withdrawal_potentials_file=(
+            snakemake.input.get("water_potentials_withdrawal") or None
+        ),
+        consumption_potentials_file=(
+            snakemake.input.get("water_potentials_consumption") or None
+        ),
+        budget_table_file=snakemake.input.get("water_budget") or None,
+    )
+
+
+    intensity_snapshot = n.meta.get("water_intensity_snapshot")
     n.meta = dict(snakemake.config, **dict(wildcards=dict(snakemake.wildcards)))
+    if intensity_snapshot:
+        n.meta["water_intensity_snapshot"] = intensity_snapshot
+    if snakemake.input.get("water_budget_metadata"):
+        import json
+        with open(snakemake.input.water_budget_metadata) as stream:
+            n.meta["water_input_provenance"] = json.load(stream)
 
     sanitize_carriers(n, snakemake.config)
     sanitize_locations(n)

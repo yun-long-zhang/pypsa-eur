@@ -12,6 +12,11 @@ rule solve_sector_network:
         ),
         custom_extra_functionality=input_custom_extra_functionality,
     input:
+        water_baseline=input_water_baseline,
+        water_baseline_code="scripts/water/water_baseline.py",
+        water_intensity_table=input_water_intensities,
+        water_intensity_code="scripts/water/water_intensities.py",
+        custom_extra_functionality=input_custom_extra_functionality,
         network=resources(
             "networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.nc"
         ),

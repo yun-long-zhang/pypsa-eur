@@ -93,7 +93,7 @@ def get_run_path(fn, dir, rdir, shared_resources, exclude_from_shared):
         - If random string other than "base", this folder is used instead of the `rdir` keyword.
         - If boolean, directly specifies if the resource is shared.
     exclude_from_shared: list
-        List of filenames to exclude from shared resources. Only relevant if shared_resources is "base".
+        Filename prefixes to isolate per run, including when policy is true.
 
     Returns
     -------
@@ -136,7 +136,9 @@ def get_run_path(fn, dir, rdir, shared_resources, exclude_from_shared):
     elif isinstance(shared_resources, str):
         rdir = shared_resources + "/"
     elif isinstance(shared_resources, bool):
-        rdir = "" if shared_resources else rdir
+        rdir = "" if shared_resources and not any(
+            fn.startswith(ex) for ex in exclude_from_shared
+        ) else rdir
     else:
         raise ValueError(
             "shared_resources must be a boolean, str, or 'base' for special handling."

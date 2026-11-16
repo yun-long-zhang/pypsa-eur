@@ -15,7 +15,11 @@ rule add_existing_baseyear:
         network=resources(
             "networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}.nc"
         ),
-        powerplants=resources("powerplants_s_{clusters}.csv"),
+        powerplants=input_reference_powerplants,
+        water_reference_code="scripts/water/water_reference.py",
+        water_intensity_table=input_water_intensities,
+        water_intensity_code="scripts/water/water_intensities.py",
+        existing_heating_source="data/existing_infrastructure/existing_heating_raw.csv",
         busmap_s=resources("busmap_base_s.csv"),
         busmap=resources("busmap_base_s_{clusters}.csv"),
         clustered_pop_layout=resources("pop_layout_base_s_{clusters}.csv"),
@@ -121,6 +125,11 @@ rule solve_sector_network_myopic:
         ),
         custom_extra_functionality=input_custom_extra_functionality,
     input:
+        custom_extra_functionality=input_custom_extra_functionality,
+        water_baseline=input_water_baseline,
+        water_baseline_code="scripts/water/water_baseline.py",
+        water_intensity_table=input_water_intensities,
+        water_intensity_code="scripts/water/water_intensities.py",
         network=resources(
             "networks/base_s_{clusters}_{opts}_{sector_opts}_{planning_horizons}_brownfield.nc"
         ),

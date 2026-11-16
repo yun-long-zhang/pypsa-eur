@@ -691,7 +691,7 @@ rule add_electricity:
             f"costs_{config_provider('costs', 'year')(w)}.csv"
         ),
         regions=resources("regions_onshore_base_s_{clusters}.geojson"),
-        powerplants=resources("powerplants_s_{clusters}.csv"),
+        powerplants=input_reference_powerplants,
         hydro_capacities=ancient("data/hydro_capacities.csv"),
         unit_commitment="data/unit_commitment.csv",
         fuel_price=lambda w: (

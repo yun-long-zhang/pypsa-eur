@@ -36,10 +36,15 @@ Two independent sources are combined:
    where A_era5 is the annual ERA5 volume, f_era5 the ERA5 monthly share
    (sums to 1) and k_aqueduct the Aqueduct target/reference ratio.
 
-Before real data is available the workflow falls back to a synthetic
-placeholder so the machinery can be exercised. DO NOT use placeholder results
-in publications.
+Synthetic data require an explicit demo selection or synthetic_fallback=true.
+The research configuration fails on real-data errors. Model-ready tables and
+their processing terms/provenance are written separately from the raw inputs.
 """
+
+if __package__:
+    from ._bootstrap import REPO, STUDY
+else:
+    from _bootstrap import REPO, STUDY
 
 import logging
 
@@ -57,6 +62,10 @@ MONTHS = list(range(1, 13))
 # "how much may be lost to the basin" are genuinely different questions and are
 # compared against the matching Aqueduct stress field (see real_availability).
 QUANTITIES = ("withdrawal", "consumption")
+
+# Future monthly pressure: basin historical month x annual target/reference
+# change, aggregated afterwards. Recorded so tables of other methods are refused.
+PRESSURE_METHOD = "basin_annual_change_ratio"
 
 # Equal-area CRS used for all area weights (LAEA Europe).
 EQUAL_AREA_CRS = "EPSG:3035"
@@ -220,6 +229,9 @@ def era5_monthly_availability(
 
     # Local runoff summed per calendar month -> m per month, shape (month, y, x).
     da = cutout.data["runoff"]
+    times = pd.DatetimeIndex(da.time.to_numpy())
+    if times.year.nunique() != 1 or set(times.month) != set(MONTHS):
+        raise ValueError("Water runoff requires one complete weather year; select it before aggregating a multi-year cutout")
     monthly = da.groupby("time.month").sum().compute()
 
     # Area fraction of each grid cell contained in each region (nregions, ncells).
@@ -278,12 +290,12 @@ def aqueduct_climate_factor(
     ba_max: float,
 ) -> pd.Series:
     """
-    Per-node multiplier of available blue water, target vs reference scenario.
+    Per-node relative blue-water factor, target vs reference scenario.
 
     Aqueduct's ``ba`` is the transit renewable water of a sub-basin and nested
     sub-basins overlap, so its absolute level cannot be summed to a node volume.
     We only use the *ratio* target/reference evaluated as an area-weighted mean
-    over the sub-basins overlapping each node, which is overlap-free.
+    over the sub-basins overlapping each node, which does not sum transit volumes.
 
     Returns
     -------
@@ -302,13 +314,48 @@ def aqueduct_climate_factor(
     overlay["_w"] = overlay.geometry.area
 
     def _ratio(d: pd.DataFrame) -> float:
+        # Use identical basin coverage in numerator and denominator.
+        d = d.loc[np.isfinite(d.ba_target) & np.isfinite(d.ba_ref)]
         num = _area_weighted_mean(d["ba_target"].to_numpy(), d["_w"].to_numpy())
         den = _area_weighted_mean(d["ba_ref"].to_numpy(), d["_w"].to_numpy())
         return num / den if den else np.nan
 
+    common = np.isfinite(overlay.ba_target) & np.isfinite(overlay.ba_ref)
+    coverage = (overlay.loc[common].groupby("name")._w.sum()
+                / overlay.groupby("name")._w.sum()).reindex(regions["name"]).fillna(0.)
     factor = overlay.groupby("name").apply(_ratio, include_groups=False)
     factor = factor.replace([np.inf, -np.inf], np.nan)
-    return factor.reindex(regions["name"]).astype(float)
+    factor = factor.reindex(regions["name"]).astype(float)
+    factor.attrs["common_coverage_fraction"] = coverage
+    return factor
+
+
+def basin_pressure_change(target: pd.Series, reference: pd.Series) -> pd.DataFrame:
+    """
+    Per-basin future/reference change of one annual Aqueduct pressure field.
+
+    Both inputs are official annual ratios of the SAME future file (e.g.
+    ``opt50_ws_x_r`` and ``opt30_ws_x_r``), so their ratio is a like-for-like
+    change factor. Rules, applied basin by basin:
+
+    * finite reference > 0: ``factor = target / reference``;
+    * reference = target = 0, or both ``9999``: no change, ``factor = 1``;
+    * target ``9999`` (extreme) with a finite reference: ``extreme = True``,
+      every month of that basin becomes extreme;
+    * anything else (``-9999`` nodata, missing row, reference 0 with target > 0,
+      reference ``9999`` with a finite target): ``factor = NaN`` (undefined).
+    """
+    t = target.replace({-9999: np.nan})
+    r = reference.replace({-9999: np.nan})
+    t_ext, r_ext = t.eq(9999), r.eq(9999)
+    finite_t = t.notna() & ~t_ext & t.ge(0)
+    finite_r = r.notna() & ~r_ext & r.ge(0)
+    factor = pd.Series(np.nan, index=t.index)
+    ok = finite_t & finite_r & r.gt(0)
+    factor[ok] = t[ok] / r[ok]
+    factor[(finite_t & finite_r & r.eq(0) & t.eq(0)) | (t_ext & r_ext)] = 1.0
+    extreme = t_ext & ~r_ext & finite_r
+    return pd.DataFrame({"factor": factor, "extreme": extreme})
 
 
 def aqueduct_monthly_stress(
@@ -318,22 +365,34 @@ def aqueduct_monthly_stress(
     hybas_file: str,
     field: str,
     scenario: str,
-    ba_max: float,
+    reference: str,
+    stress_cap: float = 0.99,
+    diagnostics: dict | None = None,
 ) -> pd.DataFrame:
     """
-    Per-node monthly competition for water by all OTHER sectors (dimensionless).
+    Per-node monthly total-demand pressure proxy (dimensionless).
 
     Aqueduct's ``bws_<month>_raw`` (baseline water stress) is
     ``withdrawal / available water`` and ``bwd_<month>_raw`` (water depletion) is
-    ``consumption / available water``, both per month. They therefore directly
-    measure the share of the available resource already claimed by agriculture,
-    households and industry in that month, leaving ``1 - value`` for energy.
+    ``consumption / available water``, both per month. These describe total demand, not independently measured
+    other-sector demand. The complement is a scenario proxy, not a physical
+    allocation or a subtraction of known non-energy demand.
 
-    Only the baseline (1970-2019) values are available per *month*, whereas the
-    target year exists only as an annual value. We therefore keep the observed
-    monthly *shape* and rescale it so the annual mean matches the target year's
-    annual level (``{scenario}_ws_x_r`` or ``{scenario}_wd_x_r``). This keeps the
-    seasonal structure while reflecting future scarcity.
+    Only the baseline (historical) values are available per *month*; future
+    years exist only as annual values. Per sub-basin b we therefore apply the
+    official annual change between the target and the reference scenario to
+    the historical monthly values, clip to "fully used", and only then
+    aggregate to model nodes:
+
+        S_future(b, m) = min(S_hist(b, m) * A_target(b) / A_reference(b), 1)
+
+    with ``A = {scenario}_ws_x_r`` (bws) or ``{scenario}_wd_x_r`` (bwd). The
+    reference is the same pathway as the blue-water factor ``k`` (e.g. opt30),
+    so supply and pressure change over one common period; the historical
+    monthly values are taken to represent the reference state. Scaling in the
+    basin before aggregation keeps each basin's own seasonal shape and change.
+    All twelve months of a basin scale by the same factor (no seasonal change).
+    The extreme sentinel 9999 (historical month or future annual) counts as 1.
 
     Parameters
     ----------
@@ -344,17 +403,20 @@ def aqueduct_monthly_stress(
     Returns
     -------
     pd.DataFrame
-        Index = node name, columns = 1..12, values clipped to [0, 0.99].
+        Index = node name, columns = 1..12, values clipped to [0, stress_cap].
     """
     mcols = [f"{field}_{m:02d}_raw" for m in range(1, 13)]
     mon = pd.read_csv(aqueduct_monthly_file, usecols=[AQUEDUCT_ID_COL, *mcols])
     mon = mon.drop_duplicates(AQUEDUCT_ID_COL)
-    mon[mcols] = mon[mcols].replace({9999: np.nan, -9999: np.nan})
+    # 9999 denotes extreme stress / very low supply, not missing data.
+    # Preserve it as a large pressure; -9999 alone is nodata.
+    mon[mcols] = mon[mcols].replace({-9999: np.nan}).clip(lower=0.0)
 
-    annual_col = f"{scenario}_{'ws' if field == 'bws' else 'wd'}_x_r"
-    ann = pd.read_csv(aqueduct_file, usecols=[AQUEDUCT_ID_COL, annual_col])
-    ann = ann.drop_duplicates(AQUEDUCT_ID_COL).rename(columns={annual_col: "annual"})
-    ann["annual"] = ann["annual"].replace({9999: np.nan, -9999: np.nan})
+    annual = "ws" if field == "bws" else "wd"
+    cols = {f"{scenario}_{annual}_x_r": "target", f"{reference}_{annual}_x_r": "reference"}
+    ann = pd.read_csv(aqueduct_file, usecols=[AQUEDUCT_ID_COL, *cols])
+    ann = ann.drop_duplicates(AQUEDUCT_ID_COL).rename(columns=cols)
+    ann = ann.join(basin_pressure_change(ann["target"], ann["reference"]))
 
     hybas = gpd.read_file(hybas_file, columns=[HYBAS_ID_COL, "geometry"])
     sub = hybas.merge(
@@ -366,33 +428,55 @@ def aqueduct_monthly_stress(
         reg, sub.to_crs(EQUAL_AREA_CRS), how="intersection", keep_geom_type=True
     )
     overlay["_w"] = overlay.geometry.area
+    overlay["extreme"] = overlay["extreme"].eq(True)  # basins absent from the future file
+
+    # A basin with historical pressure but no defined change cannot be scaled;
+    # refuse rather than silently keeping or dropping it.
+    has_history = overlay[mcols].notna().any(axis=1)
+    undefined = has_history & overlay["factor"].isna() & ~overlay["extreme"]
+    if undefined.any():
+        raise ValueError(
+            f"Undefined Aqueduct {annual} change {scenario}/{reference} for basins "
+            f"{sorted(overlay.loc[undefined, AQUEDUCT_ID_COL].unique())[:10]}"
+        )
+
+    future = overlay[mcols].mul(overlay["factor"], axis=0)
+    future = future.mask(overlay[mcols].eq(9999), 1.0)
+    future.loc[overlay["extreme"] & has_history, :] = 1.0
+    # A basin can at most be fully used. Clip BEFORE area-weighting so the node
+    # value is the area share of water already used (budget uses 1 - S), and an
+    # over-drawn basin or the 9999 sentinel cannot erase its neighbours' water.
+    future = future.clip(upper=1.0)
+    future[overlay[mcols].isna()] = np.nan
+    overlay[[f"future_{c}" for c in mcols]] = future.to_numpy()
 
     def _wmean(d: pd.DataFrame, col: str) -> float:
         return _area_weighted_mean(d[col].to_numpy(float), d["_w"].to_numpy(float))
 
     out = pd.DataFrame(index=regions["name"])
-    for m in range(1, 13):
-        col = f"{field}_{m:02d}_raw"
-        out[m] = overlay.groupby("name").apply(
-            lambda d, c=col: _wmean(d, c), include_groups=False
-        )
+    hist = pd.DataFrame(index=regions["name"])
+    groups = overlay.groupby("name")
+    for m, col in zip(MONTHS, mcols):
+        out[m] = groups.apply(lambda d, c=f"future_{col}": _wmean(d, c), include_groups=False)
+        hist[m] = groups.apply(lambda d, c=col: _area_weighted_mean(
+            d[c].clip(upper=1.0).to_numpy(float), d["_w"].to_numpy(float)), include_groups=False)
     out = out.reindex(regions["name"])
+    hist = hist.reindex(regions["name"])
+    # Informational only: historical node values use the same basin clip;
+    # node_factor is the area-weighted basin change factor.
+    node_factor = groups.apply(lambda d: _wmean(d, "factor"), include_groups=False).reindex(regions["name"])
 
-    # Rescale the baseline monthly shape to the target-year annual level.
-    annual_level = (
-        overlay.groupby("name")
-        .apply(lambda d: _wmean(d, "annual"), include_groups=False)
-        .reindex(regions["name"])
-    )
-    base_mean = out.mean(axis=1)
-    scale = (annual_level / base_mean.replace(0.0, np.nan)).replace(
-        [np.inf, -np.inf], np.nan
-    )
-    out = out.mul(scale, axis=0)
-
-    # Fill any remaining gaps with the node's own median month, then 0 (no data).
-    out = out.apply(lambda r: r.fillna(r.median()), axis=1).fillna(0.0)
-    return out.clip(lower=0.0, upper=0.99)
+    # Fill partial gaps with the node's median; entirely missing nodes must fail.
+    filled = out.isna()
+    out = out.apply(lambda r: r.fillna(r.median()), axis=1)
+    if out.isna().any(axis=None):
+        raise ValueError("Missing Aqueduct monthly pressure; refusing to assume zero competition.")
+    if diagnostics is not None:
+        diagnostics["pressure_raw"] = out.copy()
+        diagnostics["pressure_historical"] = hist
+        diagnostics["pressure_change_factor"] = node_factor
+        diagnostics["pressure_gap_filled"] = filled
+    return out.clip(lower=0.0, upper=stress_cap)
 
 
 # =====================================================================
@@ -419,28 +503,8 @@ def _normalise_competition_field(spec):
     dict
         ``{"withdrawal": <field>, "consumption": <field>}``.
     """
-    if spec is None:
-        return {"withdrawal": "bws", "consumption": "bwd"}
-    if isinstance(spec, str):
-        return {q: spec for q in QUANTITIES}
-    if isinstance(spec, dict):
-        out = {}
-        for q in QUANTITIES:
-            field = spec.get(q)
-            if field is None:
-                # fall back to the other quantity's field, then to the default
-                other = "consumption" if q == "withdrawal" else "withdrawal"
-                field = spec.get(other) or ("bws" if q == "withdrawal" else "bwd")
-            if field not in ("bws", "bwd"):
-                raise ValueError(
-                    f"competition_field['{q}'] must be 'bws' or 'bwd', got {field!r}"
-                )
-            out[q] = field
-        return out
-    raise ValueError(
-        "competition_field must be a string or a {withdrawal, consumption} mapping, "
-        f"got {type(spec).__name__}"
-    )
+    from water.model_inputs import quantity_fields
+    return quantity_fields(spec)
 
 
 def real_availability(
@@ -457,12 +521,15 @@ def real_availability(
     competition_field: str | dict | None = None,
     energy_sector_share: float = 1.0,
     factor_bounds: tuple = (0.25, 4.0),
+    stress_cap: float = 0.99,
+    stress_exponent: float = 1.0,
+    diagnostics: dict | None = None,
 ) -> dict:
     """
     Combine ERA5 level/shape with the Aqueduct scarcity terms, per capped quantity.
 
     ``availability(q, node, month) =
-        (1 - EF) * energy_sector_share * A_era5 * k * f_era5 * (1 - ws_q)``
+        (1 - EF) * energy_sector_share * A_era5 * k * f_era5 * (1 - ws_q) ** stress_exponent``
 
     where
 
@@ -470,11 +537,10 @@ def real_availability(
     * ``k``                 -- Aqueduct climate-change factor (target/reference);
     * ``EF``                -- environmental-flow reserve, i.e. the fraction of
       runoff that must stay in-stream for ecological status, navigation, etc.;
-    * ``ws_q``              -- monthly share already claimed by OTHER sectors,
-      measured in the SAME units as quantity ``q``;
+    * ``ws_q``              -- monthly total-demand pressure,
+      a dimensionless proxy; no sectoral demand subtraction is implied;
     * ``energy_sector_share`` -- optional additional cap on the share of the
-      remaining water the energy sector may take. ``1.0`` means "all water not
-      needed in-stream and not claimed by others".
+      remaining water the energy sector may take. ``1.0`` means "all proxy-adjusted water after the environmental reserve".
 
     Because ``ws_q`` varies by month, the resulting monthly profile is no longer
     proportional to runoff: dry months with high competing demand are squeezed
@@ -490,14 +556,25 @@ def real_availability(
         ``bwd`` field -- comparing a cap on one quantity with a stress index
         built from the other would not be a like-for-like constraint.
     """
+    if not 0 < stress_cap <= 1 or stress_exponent <= 0:
+        raise ValueError("stress_cap must be in (0, 1] and stress_exponent > 0")
+    if not 0 <= environmental_flow_share <= 1 or not 0 <= energy_sector_share <= 1:
+        raise ValueError("environmental_flow_share and energy_sector_share must be in [0, 1]")
+    if include_other_sector_demand and not aqueduct_monthly_file:
+        raise ValueError("Monthly Aqueduct file required for the pressure proxy")
     era5 = era5_monthly_availability(cutout_file, regions)
+    if (not np.isfinite(era5.to_numpy()).all() or era5.lt(0).any(axis=None)
+            or set(era5.columns) != set(MONTHS)):
+        raise ValueError("ERA5 runoff must be finite, nonnegative and cover all 12 months")
     annual = era5[MONTHS].sum(axis=1)
-    share = era5[MONTHS].div(annual.replace(0.0, np.nan), axis=0)
 
     factor = aqueduct_climate_factor(
         regions, aqueduct_file, hybas_file, scenario, reference, ba_max
     )
+    raw_factor = factor.copy()
     lo, hi = factor_bounds
+    if not (np.isfinite([lo, hi]).all() and 0 <= lo <= hi):
+        raise ValueError("climate_factor_bounds must be finite and satisfy 0 <= lower <= upper")
     factor = factor.clip(lower=lo, upper=hi)
     n_missing = int(factor.isna().sum())
     if n_missing:
@@ -507,6 +584,10 @@ def real_availability(
             len(factor),
         )
     factor = factor.fillna(1.0)
+    if diagnostics is not None:
+        diagnostics.update(runoff_m3=era5, climate_factor_raw=raw_factor,
+                           climate_factor=factor, climate_factor_fallback=raw_factor.isna(),
+                           climate_factor_coverage=raw_factor.attrs.get("common_coverage_fraction"))
     logger.info(
         "Aqueduct climate factor (%s / %s): min %.3f, median %.3f, max %.3f.",
         scenario,
@@ -527,13 +608,8 @@ def real_availability(
     # availability(node, month)
     #   = f_era5(node, month) * A_era5(node) * k(node) * retention(node, month)
     # f_era5 is the ERA5 monthly share (sums to 1), so the annual total becomes
-    # A_era5 * k * mean_month(retention): the dry, high-competition months are
+    # A_era5 * k * sum_month(share * retention): the dry months are
     # squeezed hardest, which is what makes the constraint bind locally.
-    annual_2d = pd.DataFrame(
-        np.repeat(annual.to_numpy()[:, None], len(MONTHS), axis=1),
-        index=annual.index,
-        columns=MONTHS,
-    )
     factor_2d = pd.DataFrame(
         np.repeat(factor.to_numpy()[:, None], len(MONTHS), axis=1),
         index=factor.index,
@@ -546,6 +622,8 @@ def real_availability(
         retention = pd.DataFrame(
             1.0 - environmental_flow_share, index=regions["name"], columns=MONTHS
         )
+        pressure_details = {}
+        stress = pd.DataFrame(0., index=regions["name"], columns=MONTHS)
         if include_other_sector_demand and aqueduct_monthly_file:
             stress = aqueduct_monthly_stress(
                 regions,
@@ -554,10 +632,12 @@ def real_availability(
                 hybas_file,
                 field,
                 scenario,
-                ba_max,
+                reference,
+                stress_cap=stress_cap,
+                diagnostics=pressure_details,
             )
             logger.info(
-                "Other-sector competition for %s (%s, %s): monthly mean %.3f, "
+                "Total-demand pressure proxy for %s (%s, %s): monthly mean %.3f, "
                 "max %.3f; %.0f%% of nodes exceed 40%% stress in at least one "
                 "month.",
                 quantity,
@@ -567,14 +647,18 @@ def real_availability(
                 float(stress.to_numpy().max()),
                 100 * float((stress.max(axis=1) > 0.4).mean()),
             )
-            retention = retention * (1.0 - stress)
+            retention = retention * (1.0 - stress) ** stress_exponent
         else:
             logger.info(
-                "Other-sector competition NOT applied "
+                "Total-demand pressure proxy NOT applied "
                 "(include_other_sector_demand=false)."
             )
 
-        available = share * annual_2d * factor_2d * retention * energy_sector_share
+        # Direct monthly runoff also handles a genuinely zero-runoff node;
+        # annual-share normalisation would otherwise create NaNs there.
+        available = era5 * factor_2d * retention * energy_sector_share
+        if diagnostics is not None:
+            diagnostics[quantity] = dict(pressure=stress, **pressure_details)
         logger.info(
             "Water available for energy, %s basis: %.1f km^3/yr (from %.1f km^3/yr "
             "gross runoff; EF=%.2f, competition=%s, energy_sector_share=%.3f).",
@@ -595,7 +679,8 @@ def package_availability(
     nodes: pd.DataFrame,
     regions: gpd.GeoDataFrame,
     avail_cfg: dict,
-) -> pd.DataFrame:
+    diagnostics: dict | None = None,
+) -> dict:
     """Build the availability table for the selected ``source``."""
     if source == "era5_aqueduct":
         hybas_level = int(avail_cfg.get("hybas_level", 6))
@@ -617,6 +702,10 @@ def package_availability(
             aqueduct_monthly_file=avail_cfg.get("aqueduct_monthly_file"),
             competition_field=avail_cfg.get("competition_field"),
             energy_sector_share=float(avail_cfg.get("energy_sector_share", 1.0)),
+            stress_cap=float(avail_cfg.get("stress_cap", 0.99)),
+            stress_exponent=float(avail_cfg.get("stress_exponent", 1.0)),
+            diagnostics=diagnostics,
+            factor_bounds=tuple(avail_cfg.get("climate_factor_bounds", (0.25, 4.0))),
         )
     elif source == "synthetic":
         # The synthetic placeholder has no competition term, so both quantities
@@ -661,96 +750,183 @@ def package_availability(
 
 
 # =====================================================================
-# Entry point
+# Auditable model inputs and entry points
 # =====================================================================
-if __name__ == "__main__":
-    if "snakemake" not in globals():
-        from _helpers import mock_snakemake
+def hydrology_source_paths(availability):
+    """All raw inputs, including shapefile attribute/projection sidecars."""
+    from pathlib import Path
+    if availability.get("data_source", "era5_aqueduct") != "era5_aqueduct":
+        return []
+    shape = Path(availability["hybas_file"].format(level=int(availability.get("hybas_level", 6))))
+    paths = [Path(availability["aqueduct_file"]), shape]
+    paths.extend(p for ext in (".dbf", ".shx", ".prj", ".cpg") if (p := shape.with_suffix(ext)).exists())
+    if availability.get("include_other_sector_demand", True):
+        paths.append(Path(availability["aqueduct_monthly_file"]))
+    return paths
 
-        snakemake = mock_snakemake(
-            "build_water_potentials",
-            clusters="39",
-            planning_horizons=2050,
-        )
 
+def budget_records(available, details, availability, source):
+    """Expose model-ready budgets alongside every multiplicative proxy term."""
+    rows = []
+    fields = _normalise_competition_field(availability.get("competition_field"))
+    for q, frame in available.items():
+        for node in frame.index:
+            physical = node != "EU" and "runoff_m3" in details
+            for month in MONTHS:
+                row = dict(node=node, quantity=q, month=month, budget_m3=float(frame.at[node, month]),
+                    unit="m3/month", spatial_basis="local_runoff" if physical else (
+                        "synthetic_EU_mean" if node == "EU" else "synthetic_demo"),
+                    data_source=source, scenario=availability.get("scenario", "bau50"),
+                    reference_scenario=availability.get("reference_scenario", "bau30"),
+                    environmental_flow_share=float(availability.get("environmental_flow_share", .70)),
+                    energy_sector_share=float(availability.get("energy_sector_share", 1.)),
+                    stress_cap=float(availability.get("stress_cap", .99)),
+                    stress_exponent=float(availability.get("stress_exponent", 1.)),
+                    pressure_field=fields[q], pressure_method=PRESSURE_METHOD,
+                    include_other_sector_demand=availability.get("include_other_sector_demand", True))
+                if physical:
+                    pressure = details[q]["pressure"]
+                    raw = details[q].get("pressure_raw", pressure)
+                    row.update(runoff_m3=float(details["runoff_m3"].at[node, month]),
+                        climate_factor_raw=float(details["climate_factor_raw"].at[node]),
+                        climate_factor=float(details["climate_factor"].at[node]),
+                        climate_factor_fallback=bool(details["climate_factor_fallback"].at[node]),
+                        pressure_raw=float(raw.at[node, month]), pressure=float(pressure.at[node, month]))
+                    for key in ("pressure_historical", "pressure_change_factor"):
+                        value = details[q].get(key)
+                        if value is not None:
+                            row[key] = float(value.at[node, month] if key == "pressure_historical" else value.at[node])
+                    filled = details[q].get("pressure_gap_filled")
+                    row["pressure_gap_filled"] = bool(filled.at[node, month]) if filled is not None else False
+                    coverage = details.get("climate_factor_coverage")
+                    row["climate_factor_common_coverage_fraction"] = float(coverage.at[node]) if coverage is not None else np.nan
+                rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def build_inputs(nodes, regions, availability, outputs, source_files=()):
+    """Write the single optimisation table, wide compatibility views and provenance."""
+    from pathlib import Path
+    import hashlib
+    import json
+    availability = dict(availability)
+    if availability.get("pressure_method", PRESSURE_METHOD) != PRESSURE_METHOD:
+        raise ValueError(f"Unsupported pressure_method {availability['pressure_method']!r}; only {PRESSURE_METHOD!r} is implemented")
+    source = availability.get("data_source", "era5_aqueduct")
+    details = {}
+    try:
+        available = package_availability(source, nodes, regions, availability, diagnostics=details)
+    except Exception:
+        if not availability.get("synthetic_fallback", False) or source == "synthetic":
+            raise
+        logger.exception("Real water-data build failed; explicitly enabled synthetic fallback used")
+        source = "synthetic"
+        details = {}
+        available = package_availability(source, nodes, regions, availability)
+    table = budget_records(available, details, availability, source)
+    # Validate everything before writing any output.
+    if (not np.isfinite(table.budget_m3).all() or table.budget_m3.lt(0).any()
+            or table.duplicated(["node", "quantity", "month"]).any()):
+        raise ValueError("Invalid model-ready water budget")
+    physical = table.spatial_basis.eq("local_runoff")
+    if physical.any():
+        d = table.loc[physical]
+        reconstructed = (d.runoff_m3 * d.climate_factor * (1 - d.environmental_flow_share)
+                         * d.energy_sector_share * (1 - d.pressure) ** d.stress_exponent)
+        np.testing.assert_allclose(d.budget_m3, reconstructed, rtol=1e-12, atol=1e-6)
+    for q in QUANTITIES:
+        p = Path(outputs[f"water_potentials_{q}"]); p.parent.mkdir(parents=True, exist_ok=True)
+        available[q].rename_axis("name").to_csv(p)
+    table_path = Path(outputs["water_budget"]); table_path.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(table_path, index=False)
+    records = []
+    paths = list(source_files) + hydrology_source_paths(availability)
+    if availability.get("cutout"):
+        paths.append(Path(availability["cutout"]))
+    for path in dict.fromkeys(Path(p) for p in paths):
+        stat = path.stat()
+        record = dict(path=str(path.resolve().relative_to(REPO)) if path.resolve().is_relative_to(REPO)
+                      else str(path.resolve()), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)
+        # The shared multi-GB ERA5 cutout is identified by size/mtime, explicitly
+        # not advertised as cryptographically frozen. All smaller raw tables
+        # and all shapefile components are hashed.
+        if path.suffix != ".nc":
+            with path.open("rb") as stream:
+                record["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        else:
+            record["hash_status"] = "not_hashed_shared_cutout_size_and_mtime_only"
+        records.append(record)
+    with table_path.open("rb") as stream:
+        table_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    manifest = dict(schema_version=1, model_interface="node,quantity,month,budget_m3,unit",
+        table=str(table_path), table_sha256=table_hash, rows=len(table), data_source_used=source,
+        availability=availability, sources=records,
+        code_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (
+            REPO / "scripts/water/build_water_potentials.py", REPO / "scripts/water/model_inputs.py")},
+        formula="runoff_m3 * climate_factor * (1-EF) * energy_share * (1-pressure)**exponent",
+        eu_rule="EU budget is the arithmetic mean of physical-node budgets; no physical catchment",
+        limitations=["Pressure discount is a scenario proxy, not measured other-sector allocation.",
+            "Future monthly pressure = min(basin historical monthly pressure x official annual target/reference "
+            "change of the same pathway, 1), then area-weighted to nodes; seasonal shape per basin is unchanged.",
+            "Historical monthly pressure (1979-2019 trend, target 2019) is taken to represent the reference year.",
+            "Local ERA5 runoff is not Aqueduct routed available blue water.",
+            "The main case assumes thermal cooling is excluded from background demand; coverage remains unverified."])
+    Path(outputs["water_budget_metadata"]).write_text(json.dumps(manifest, indent=2, default=str) + "\n")
+    logger.info("Wrote %d monthly budget rows to %s", len(table), table_path)
+    return table
+
+
+def run_snakemake(snakemake):
     configure_logging(snakemake)
     set_scenario_config(snakemake)
-
-    if not snakemake.params.water_enable:
-        logger.info(
-            "Water extension disabled (sector.water.enable=false); "
-            "skipping water-potential build."
-        )
-        raise SystemExit(0)
-
-    avail_cfg = dict(snakemake.params.water_availability or {})
-    # The cutout path comes from the rule (not the config block) so it follows
-    # the same `atlite.default_cutout` setting as the rest of the workflow.
-    raw_cutout = snakemake.input.cutout
-    if isinstance(raw_cutout, (list, tuple)):
-        raw_cutout = raw_cutout[0]
-    avail_cfg["cutout"] = raw_cutout
-
+    availability = dict(snakemake.params.water_availability or {})
+    cutout = snakemake.input.cutout
+    availability["cutout"] = cutout[0] if isinstance(cutout, (list, tuple)) else cutout
     nodes = pd.read_csv(snakemake.input.clustered_pop_layout, index_col=0)
     regions = gpd.read_file(snakemake.input.regions_onshore)
+    build_inputs(nodes, regions, availability, snakemake.output,
+                 [snakemake.input.clustered_pop_layout, snakemake.input.regions_onshore])
 
-    source = avail_cfg.get("data_source", "era5_aqueduct")
-    logger.info(
-        "Building monthly water availability for %d nodes (source=%s).",
-        len(nodes),
-        source,
-    )
 
-    try:
-        available = package_availability(source, nodes, regions, avail_cfg)
-    except Exception as exc:  # noqa: BLE001 - we want a graceful fallback
-        if not avail_cfg.get("synthetic_fallback", True) or source == "synthetic":
-            raise
-        logger.warning(
-            "Real water-availability build failed (%s: %s); falling back to the "
-            "SYNTHETIC placeholder. Replace resources/water_potentials_* with real "
-            "data for any publication.",
-            type(exc).__name__,
-            exc,
-        )
-        available = {q: synthetic_availability(nodes) for q in QUANTITIES}
+def main():
+    import argparse
+    import copy
+    from pathlib import Path
+    import yaml
+    from _helpers import deep_update_config
+    parser = argparse.ArgumentParser(description="Prepare auditable monthly water budgets without optimisation")
+    parser.add_argument("--config", type=Path, default=REPO / "config/config_water.yaml")
+    parser.add_argument("--scenario", help="scenario name from the configured scenario file")
+    parser.add_argument("--clusters", default="39")
+    parser.add_argument("--horizon", default="2050")
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--population", type=Path)
+    parser.add_argument("--regions", type=Path)
+    parser.add_argument("--cutout", type=Path)
+    args = parser.parse_args()
+    cfg = yaml.safe_load(args.config.read_text())
+    if cfg["run"].get("scenarios", {}).get("enable"):
+        if not args.scenario:
+            parser.error("--scenario is required when scenario overrides are enabled")
+        cases = yaml.safe_load((REPO / cfg["run"]["scenarios"]["file"]).read_text())
+        cfg = deep_update_config(copy.deepcopy(cfg), cases[args.scenario])
+    availability = cfg["sector"]["water"]["availability"].copy()
+    for key in ("aqueduct_file", "aqueduct_monthly_file", "hybas_file"):
+        if availability.get(key): availability[key] = str(REPO / availability[key])
+    availability["cutout"] = str(args.cutout or REPO / cfg["atlite"]["cutout_directory"] / (cfg["atlite"]["default_cutout"] + ".nc"))
+    output = args.output_dir or (REPO / "resources/water/model_inputs" / cfg["run"].get("prefix", "") / (args.scenario or str(cfg["run"].get("name") or "default")))
+    stem = f"s_{args.clusters}_{args.horizon}"
+    outputs = {f"water_potentials_{q}": output / f"water_potentials_{q}_{stem}.csv" for q in QUANTITIES}
+    outputs.update(water_budget=output / f"water_budget_{stem}.csv",
+                   water_budget_metadata=output / f"water_budget_{stem}.json")
+    pop = args.population or REPO / f"resources/pop_layout_base_s_{args.clusters}.csv"
+    reg = args.regions or REPO / f"resources/regions_onshore_base_s_{args.clusters}.geojson"
+    build_inputs(pd.read_csv(pop, index_col=0), gpd.read_file(reg), availability, outputs, [pop, reg])
+    print(outputs["water_budget"])
 
-    # Keep every row produced by package_availability: the model nodes AND the
-    # optional EU aggregate row. Re-indexing down to nodes.index here silently
-    # dropped the EU row (the aggregate was logged as added, then discarded),
-    # which left the 'EU water' bus without a monthly limit -- i.e. an
-    # unconstrained, effectively free water source for any technology sitting
-    # on the EU bus.
-    keep = list(nodes.index)
-    include_eu = avail_cfg.get("include_eu_bus", True)
 
-    fields = _normalise_competition_field(avail_cfg.get("competition_field"))
-    for quantity in QUANTITIES:
-        frame = available[quantity]
-        if include_eu and "EU" in frame.index:
-            keep_q = [*keep, "EU"]
-        else:
-            keep_q = keep
-        frame = frame.reindex(keep_q)
-        frame.index.name = "name"
-        frame.to_csv(snakemake.output[f"water_potentials_{quantity}"])
-
-        annual = frame[MONTHS].sum().sum()
-        logger.info(
-            "Wrote %s water availability for %d rows (competition field '%s'), "
-            "total annual %.1f Mm^3 (%.1f km^3), median node %.1f Mm^3.",
-            quantity,
-            len(frame),
-            fields[quantity],
-            annual / 1e6,
-            annual / 1e9,
-            frame[MONTHS].sum(axis=1).median() / 1e6,
-        )
-
-    if fields["withdrawal"] == fields["consumption"]:
-        logger.warning(
-            "Both quantities use the same competition field '%s'; the withdrawal "
-            "and consumption caps will be identical apart from the model's own "
-            "intensity difference.",
-            fields["withdrawal"],
-        )
+if __name__ == "__main__":
+    if "snakemake" in globals():
+        run_snakemake(snakemake)
+    else:
+        main()

@@ -7,7 +7,9 @@ horizon.
 """
 
 import logging
+import hashlib
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import country_converter as coco
@@ -518,8 +520,22 @@ def add_heating_capacities_installed_before_baseyear(
         energy_totals_year
     ]
 
-    ratios = []
-    valid_grouping_years = []
+    too_large_grouping_years = [gy for gy in grouping_years if gy >= int(baseyear)]
+    if too_large_grouping_years:
+        logger.warning(
+            f"Grouping years >= baseyear are ignored. Dropping {too_large_grouping_years}."
+        )
+    valid_grouping_years = pd.Series([
+        int(gy) for gy in grouping_years
+        if int(gy) + default_lifetime > int(baseyear) and int(gy) < int(baseyear)
+    ], dtype=int)
+    if valid_grouping_years.empty:
+        raise ValueError("No surviving heating-capacity grouping years before the base year")
+    assert valid_grouping_years.is_monotonic_increasing
+    # Vintage fractions apply to every heat system, including low-voltage ones.
+    _years = valid_grouping_years.diff()
+    _years.iloc[0] = valid_grouping_years.iloc[0] - baseyear + default_lifetime
+    ratios = _years / _years.sum()
 
     for heat_system in existing_capacities.columns.get_level_values(0).unique():
         heat_system = HeatSystem(heat_system)
@@ -534,31 +550,6 @@ def add_heating_capacities_installed_before_baseyear(
             nodes_elec = nodes + " low voltage"
         else:
             nodes_elec = nodes
-
-            too_large_grouping_years = [
-                gy for gy in grouping_years if gy >= int(baseyear)
-            ]
-            if too_large_grouping_years:
-                logger.warning(
-                    f"Grouping years >= baseyear are ignored. Dropping {too_large_grouping_years}."
-                )
-            valid_grouping_years = pd.Series(
-                [
-                    int(grouping_year)
-                    for grouping_year in grouping_years
-                    if int(grouping_year) + default_lifetime > int(baseyear)
-                    and int(grouping_year) < int(baseyear)
-                ]
-            )
-
-            assert valid_grouping_years.is_monotonic_increasing
-
-            # get number of years of each interval
-            _years = valid_grouping_years.diff()
-            # Fill NA from .diff() with value for the first interval
-            _years[0] = valid_grouping_years[0] - baseyear + default_lifetime
-            # Installation is assumed to be linear for the past
-            ratios = _years / _years.sum()
 
         for ratio, grouping_year in zip(ratios, valid_grouping_years):
             # Add heat pumps
@@ -657,7 +648,7 @@ def add_heating_capacities_installed_before_baseyear(
                 "Link",
                 nodes,
                 suffix=f" {heat_system} oil boiler-{grouping_year}",
-                bus0=spatial.oil.nodes,
+                bus0="EU oil" if "EU oil" in spatial.oil.nodes else nodes + " oil",
                 bus1=nodes + " " + heat_system.value + " heat",
                 bus2="co2 atmosphere",
                 carrier=heat_system.value + " oil boiler",
@@ -781,7 +772,51 @@ if __name__ == "__main__":
     if options.get("cluster_heat_buses", False):
         cluster_heat_buses(n)
 
+    if options.get("water", {}).get("reference_run", {}).get("enable", False):
+        from water.water_reference import refresh_reference_water, freeze_reference_capacities, heating_data_gaps
+        # Convert a matching current-year conventional Link's p_nom_min from
+        # electricity-output capacity to PyPSA's input-power convention.
+        # Other vintage assets are imported above directly on the input basis.
+        current_suffix = f"-{baseyear}"
+        generators = {"OCGT", "CCGT", "coal", "oil", "lignite", "nuclear", "urban central solid biomass CHP"}
+        current = n.links.index[n.links.index.str.endswith(current_suffix) & n.links.carrier.isin(generators)
+                                & n.links.p_nom.eq(0) & n.links.p_nom_min.gt(0)]
+        n.links.loc[current, "p_nom_min"] /= n.links.loc[current, "efficiency"]
+        refresh_reference_water(n, costs, options)
+        reference = options["water"]["reference_run"]
+        diagnostic_heat = reference.get("diagnostic_allow_heat_extension", False)
+        if diagnostic_heat and not reference.get("diagnostic_only", False):
+            raise ValueError("Heat extension diagnostic must be marked diagnostic_only")
+        policy = reference.get("heating_gap_policy", "strict")
+        if policy not in ("strict", "missing_data_only"):
+            raise ValueError(f"Unknown heating gap policy: {policy}")
+        gaps = None
+        if policy == "missing_data_only":
+            raw_heat = pd.read_csv(snakemake.input.existing_heating_source, index_col=0)
+            raw_heat.index = cc.convert(raw_heat.index, to="iso2")
+            gaps = heating_data_gaps(n, raw_heat)
+            gaps.to_csv(str(snakemake.output[0]) + ".heating_data_gaps.csv", index=False)
+        audit = freeze_reference_capacities(n, freeze_heat=not diagnostic_heat, heat_gaps=gaps)
+        audit.to_csv(str(snakemake.output[0]) + ".capacity_audit.csv", index=False)
+
+    intensity_snapshot = n.meta.get("water_intensity_snapshot")
     n.meta = dict(snakemake.config, **dict(wildcards=dict(snakemake.wildcards)))
+    if intensity_snapshot:
+        n.meta["water_intensity_snapshot"] = intensity_snapshot
+    if options.get("water", {}).get("reference_run", {}).get("enable", False):
+        inventory_path = Path(snakemake.input.powerplants)
+        n.meta["water_reference_inventory"] = dict(
+            path=str(inventory_path.resolve()),
+            sha256=hashlib.sha256(inventory_path.read_bytes()).hexdigest(),
+            source=options["water"]["reference_run"].get("inventory_source", "custom"),
+        )
+        heat_source = Path(snakemake.input.existing_heating_source)
+        n.meta["water_reference_heating"] = dict(
+            policy=reference.get("heating_gap_policy", "strict"),
+            path=str(heat_source.resolve()),
+            sha256=hashlib.sha256(heat_source.read_bytes()).hexdigest(),
+            interpretation="missing 2020 stock reconstructed using 2020 technology costs; not observed capacity",
+        )
 
     sanitize_custom_columns(n)
     sanitize_carriers(n, snakemake.config)
