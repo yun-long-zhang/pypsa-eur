@@ -6598,8 +6598,13 @@ def add_shipping(
         # shipping_hydrogen_share = get(options["shipping_hydrogen_share"], investment_year)
         shipping_methanol_share = get(options["shipping_methanol_share"], investment_year)
         shipping_oil_share = get(options["shipping_oil_share"], investment_year)
+        shipping_ammonia_share = get(
+            options.get("shipping_ammonia_share", 0), investment_year
+        )
 
-        total_share =  shipping_methanol_share + shipping_oil_share
+        total_share = (
+            shipping_methanol_share + shipping_oil_share + shipping_ammonia_share
+        )
         #total_share = shipping_hydrogen_share + shipping_methanol_share + shipping_oil_share
         if total_share != 1:
             logger.warning(
@@ -6774,7 +6779,36 @@ def add_shipping(
             efficiency=1.0,
             efficiency2=costs.at["oil", "CO2 intensity"],
         )
-            
+
+        # Ammonia as shipping fuel (sensitivity analysis, revision).
+        # Demand in MWh_NH3 converted from oil-equivalent final energy via
+        # engine efficiencies; ammonia combustion is CO2-free.
+        if shipping_ammonia_share:
+            if not options["ammonia"]:
+                raise ValueError(
+                    "shipping_ammonia_share > 0 requires sector: ammonia: true"
+                )
+            efficiency = options["shipping_oil_efficiency"] / options.get(
+                "shipping_ammonia_efficiency", options["shipping_oil_efficiency"]
+            )
+            p_set_ammonia_shipping = shipping_ammonia_share * p_set * efficiency
+            if len(spatial.ammonia.nodes) == 1:
+                p_set_ammonia_shipping = p_set_ammonia_shipping.sum()
+                ammonia_buses = spatial.ammonia.nodes
+            else:
+                p_set_ammonia_shipping = p_set_ammonia_shipping.rename(
+                    lambda x: x + " NH3"
+                )
+                ammonia_buses = p_set_ammonia_shipping.index
+
+            n.add(
+                "Load",
+                ammonia_buses,
+                suffix=" shipping ammonia",
+                bus=ammonia_buses,
+                carrier="shipping ammonia",
+                p_set=p_set_ammonia_shipping,
+            )
 
 
 def add_waste_heat(
@@ -7697,6 +7731,56 @@ def add_enhanced_geothermal(
             )
 
 
+def add_liquid_fuel_transport(n: pypsa.Network, transport_config: dict) -> None:
+    """
+    Allow transport of liquid fuels (oil- and methanol-type) between neighbouring nodes.
+
+    For each carrier in ``transport_config["carriers"]`` with nodal buses, one
+    unidirectional link per direction is added along the electricity-grid topology
+    (same approach as solid biomass transport). The marginal cost is
+    ``cost [EUR/MWh/km] * length [km]``; capacity is fixed and non-binding.
+    Methanol-type carriers use ``methanol_transport_cost``, oil-type carriers use
+    ``oil_transport_cost``.
+
+    Revision of the e-biofuel paper: tests whether country-level fuel production
+    patterns change when fuels can be traded between countries.
+    """
+    carriers = transport_config.get(
+        "carriers",
+        ["oil", "green oil", "methanol", "green methanol", "grey methanol", "blue methanol"],
+    )
+    cost_methanol = transport_config["methanol_transport_cost"]
+    cost_oil = transport_config["oil_transport_cost"]
+    p_nom = transport_config.get("p_nom", 1e5)
+
+    topo = create_network_topology(n, "", bidirectional=False)
+    added = []
+    for carrier in carriers:
+        buses = n.buses.index[n.buses.carrier == carrier]
+        if len(buses) <= 1:
+            logger.warning(
+                f"Liquid fuel transport: carrier '{carrier}' is not spatially resolved, skipped."
+            )
+            continue
+        bus_of = pd.Series(buses, index=n.buses.loc[buses, "location"])
+        valid = topo.bus0.isin(bus_of.index) & topo.bus1.isin(bus_of.index)
+        t = topo[valid]
+        unit_cost = cost_methanol if "methanol" in carrier else cost_oil
+        n.add(
+            "Link",
+            f"{carrier} transport " + t.index,
+            bus0=bus_of.loc[t.bus0].values,
+            bus1=bus_of.loc[t.bus1].values,
+            p_nom=p_nom,
+            p_nom_extendable=False,
+            length=t.length.values,
+            marginal_cost=unit_cost * t.length.values,
+            carrier=f"{carrier} transport",
+        )
+        added.append(f"{carrier} ({len(t)} links, {unit_cost} EUR/MWh/km)")
+    logger.info("Added liquid fuel transport: " + "; ".join(added))
+
+
 def add_import_options(
     n: pypsa.Network,
     costs: pd.DataFrame,
@@ -7718,6 +7802,12 @@ def add_import_options(
 
     import_config = options["imports"]
     import_options = import_config["price"]
+    # optional whitelist of import carriers (config.default.yaml price keys
+    # are merged in, so removing a key from a config file does not drop it)
+    if import_config.get("carriers") is not None:
+        import_options = {
+            k: v for k, v in import_options.items() if k in import_config["carriers"]
+        }
     logger.info(f"Adding import options:\n{pd.Series(import_options)}")
 
     if "methanol" in import_options:
@@ -7734,6 +7824,22 @@ def add_import_options(
             marginal_cost=import_options["methanol"] / co2_intensity,
             p_nom=1e7,
         )
+        # Imported (carbon-neutral) methanol can also supply aviation/shipping
+        # via the green methanol bus.
+        if hasattr(spatial.methanol, "green") and pd.Index(
+            spatial.methanol.green
+        ).isin(n.buses.index).all():
+            n.add(
+                "Link",
+                spatial.methanol.green,
+                suffix=" import",
+                carrier="import green methanol",
+                bus0="co2 atmosphere",
+                bus1=spatial.methanol.green,
+                efficiency=1 / co2_intensity,
+                marginal_cost=import_options["methanol"] / co2_intensity,
+                p_nom=1e7,
+            )
 
     if "oil" in import_options:
         co2_intensity = costs.at["oil", "CO2 intensity"]
@@ -7749,6 +7855,22 @@ def add_import_options(
             marginal_cost=import_options["oil"] / co2_intensity,
             p_nom=1e7,
         )
+        # Imported (carbon-neutral) oil can also supply aviation/shipping
+        # via the green oil bus.
+        if hasattr(spatial.oil, "green") and pd.Index(spatial.oil.green).isin(
+            n.buses.index
+        ).all():
+            n.add(
+                "Link",
+                spatial.oil.green,
+                suffix=" import",
+                carrier="import green oil",
+                bus0="co2 atmosphere",
+                bus1=spatial.oil.green,
+                efficiency=1 / co2_intensity,
+                marginal_cost=import_options["oil"] / co2_intensity,
+                p_nom=1e7,
+            )
 
     if "gas" in import_options:
         co2_intensity = costs.at["gas", "CO2 intensity"]
@@ -8043,6 +8165,9 @@ if __name__ == "__main__":
 
     if options["allam_cycle_gas"]:
         add_allam_gas(n, costs, pop_layout=pop_layout, spatial=spatial)
+
+    if options.get("liquid_fuel_transport", {}).get("enable", False):
+        add_liquid_fuel_transport(n, options["liquid_fuel_transport"])
 
     n = set_temporal_aggregation(
         n, snakemake.params.time_resolution, snakemake.input.snapshot_weightings

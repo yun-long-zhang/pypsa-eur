@@ -155,3 +155,11 @@ def input_cutout(wildcards, cutout_names="default"):
         return [CDIR + cn + ".nc" for cn in cutout_names]
     else:
         return CDIR + cutout_names + ".nc"
+
+
+def costs_file(w):
+    """Technology cost file: `costs: file:` if set, else resources/costs_{year}.csv."""
+    fn = config_provider("costs", "file", default=None)(w)
+    if fn:
+        return fn
+    return resources(f"costs_{config_provider('costs', 'year')(w)}.csv")

@@ -1245,7 +1245,7 @@ rule prepare_sector_network:
             "biomass_potentials_s_{clusters}_{planning_horizons}.csv"
         ),
         costs=lambda w: (
-            resources("costs_{}.csv".format(config_provider("costs", "year")(w)))
+            costs_file(w)
             if config_provider("foresight")(w) == "overnight"
             else resources("costs_{planning_horizons}.csv")
         ),

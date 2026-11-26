@@ -1280,6 +1280,11 @@ def add_import_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex):
 
     nyears = n.snapshot_weightings.generators.sum() / 8760
 
+    limit_share = n.config["sector"]["imports"].get("limit_share_liquid_demand")
+    if limit_share is not None:
+        add_import_share_limit_constraint(n, sns, limit_share)
+        return
+
     import_links = n.links.loc[n.links.carrier.str.contains("import")].index
     import_gens = n.generators.loc[n.generators.carrier.str.contains("import")].index
 
@@ -1302,6 +1307,61 @@ def add_import_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex):
     rhs = limit * 1e6 * nyears
 
     n.model.add_constraints(lhs, limit_sense, rhs, name="import_limit")
+
+
+def add_import_share_limit_constraint(
+    n: pypsa.Network, sns: pd.DatetimeIndex, share: float
+):
+    """
+    Limit fuel imports (carriers "import ...": methanol, oil, H2, NH3, gas)
+    to a share of the total liquid fuel demand (revision sensitivity).
+
+    Liquid fuel demand is endogenous: all energy withdrawn from oil and
+    methanol buses (oil, green/fossil oil, methanol, green/grey/blue methanol)
+    by links. Solid biomass import is not counted (it has its own cap).
+
+        sum(imports) <= share * sum(liquid fuel withdrawals)
+    """
+    liquid_bus_carriers = [
+        "oil",
+        "green oil",
+        "fossil oil",
+        "methanol",
+        "green methanol",
+        "grey methanol",
+        "blue methanol",
+    ]
+
+    import_links = n.links.index[n.links.carrier.str.startswith("import ")]
+    import_gens = n.generators.index[n.generators.carrier.str.startswith("import ")]
+    if import_links.empty and import_gens.empty:
+        return
+
+    weightings = n.snapshot_weightings.loc[sns, "generators"]
+
+    # imports in MWh_fuel
+    eff = n.links.loc[import_links, "efficiency"]
+    lhs_import = (n.model["Generator-p"].loc[sns, import_gens] * weightings).sum() + (
+        n.model["Link-p"].loc[sns, import_links] * eff * weightings
+    ).sum()
+
+    bus0_carrier = n.links.bus0.map(n.buses.carrier)
+    # exclude inter-node fuel transport links, which move fuel but do not consume it
+    liquid_links = n.links.index[
+        bus0_carrier.isin(liquid_bus_carriers)
+        & ~n.links.carrier.str.endswith(" transport")
+    ]
+    liquid_demand = (n.model["Link-p"].loc[sns, liquid_links] * weightings).sum()
+
+    logger.info(
+        f"Adding fuel import limit: imports <= {share:.0%} of liquid fuel demand "
+        f"({len(import_links) + len(import_gens)} import components, "
+        f"{len(liquid_links)} liquid fuel consuming links)"
+    )
+
+    n.model.add_constraints(
+        lhs_import - share * liquid_demand <= 0, name="import_share_limit"
+    )
 
 def add_h2_electrolysis_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex):
     """

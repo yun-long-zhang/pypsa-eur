@@ -25,7 +25,7 @@
   sector:
     co2_sequestration_potential:
       2050: 250 
-8-yes-nonetwork-1.2-300-nopolicy: 
+8-yes-nonetwork-C1.2-300-nopolicy: 
   sector:
     co2_sequestration_potential:
       2050: 300 

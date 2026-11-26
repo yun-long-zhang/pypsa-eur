@@ -779,6 +779,13 @@ sector:
   biomass_spatial: true  #Add option for resolving biomass demand regionally
   biomass_transport: true  #Add option for transporting solid biomass between nodes
   biomass_transport_costs_file: "resources/biomass_transport_costs.csv"
+  liquid_fuel_transport:  # revision: liquid fuel transport between neighbouring nodes (default in all configs)
+    enable: true
+    carriers: [oil, green oil, methanol, green methanol, grey methanol, blue methanol]
+    # Both costs use the same freight cost of 0.15 EUR/t-km, converted to EUR/MWh/km with each fuel's heating value.
+    methanol_transport_cost: 0.027  # EUR/MWh/km; methanol 19.7 MJ/kg = 5.47 MWh/t -> 0.15/5.47 = 0.027 (= 27 EUR/MWh/1000km); from https://github.com/p-glaum/min-MeOH-economy/blob/master/config/config.default.yaml
+    oil_transport_cost: 0.013  # EUR/MWh/km; oil 41.2 MJ/kg = 11.44 MWh/t -> 0.15/11.44 = 0.0131
+    p_nom: 1.0e+5  # MW per link and direction, non-binding
   biogas_upgrading_cc: true
   conventional_generation:  #a more detailed description of conventional carriers to detemine fuel consumption
     OCGT: gas
