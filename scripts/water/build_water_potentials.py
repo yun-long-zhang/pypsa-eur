@@ -674,6 +674,144 @@ def real_availability(
     return out
 
 
+# ---------------------------------------------------------------------
+# CwatM (ISIMIP3b) simulated future runoff and other-sector withdrawal (v7)
+# ---------------------------------------------------------------------
+CWATM_METHOD = "cell_positive_residual"
+CWATM_GCMS = ("GFDL-ESM4", "IPSL-CM6A-LR", "MPI-ESM1-2-HR", "MRI-ESM2-0", "UKESM1-0-LL")
+
+
+def _cwatm_cell_weights(template, regions):
+    """Exact grid-cell / region intersection areas [m^2], shape (nodes, cells)."""
+    import rasterio
+    from shapely.geometry import box
+
+    with rasterio.open(template) as r:
+        T, (ny, nx) = r.transform, r.shape
+    cells = [box(T.c + j * T.a, T.f + (i + 1) * T.e, T.c + (j + 1) * T.a, T.f + i * T.e)
+             for i in range(ny) for j in range(nx)]
+    grid = gpd.GeoDataFrame({"cell": np.arange(ny * nx)}, geometry=cells, crs="EPSG:4326").to_crs(EQUAL_AREA_CRS)
+    reg = regions.to_crs(EQUAL_AREA_CRS)[["name", "geometry"]]
+    inter = gpd.overlay(grid, reg, how="intersection", keep_geom_type=True)
+    inter["area_m2"] = inter.area
+    pivot = inter.pivot_table(index="name", columns="cell", values="area_m2", aggfunc="sum", fill_value=0.0)
+    W = np.zeros((len(regions), ny * nx))
+    W[:, pivot.columns.to_numpy()] = pivot.reindex(regions["name"], fill_value=0.0).to_numpy()
+    return W
+
+
+def cwatm_availability(
+    regions: gpd.GeoDataFrame,
+    cwatm_dir: str,
+    ssp: str,
+    years: tuple,
+    gcms=CWATM_GCMS,
+    gcm_statistic: str = "median",
+    environmental_flow_share: float = 0.6,
+    energy_sector_share: float = 1.0,
+    coverage_scaling: bool = True,
+    diagnostics: dict | None = None,
+) -> pd.DataFrame:
+    """
+    Remaining withdrawal availability from CwatM simulated future hydrology.
+
+    Per 0.5 deg cell c and calendar month m, using the climatology of the years
+    in ``years`` (inclusive) of each GCM:
+
+        R(c, m) = max(0, (1 - EF) * qtot(c, m) - atotww(c, m))
+
+    and per node ``B(n, m) = energy_share * sum_c area(c, n) * R(c, m)`` [m^3/month],
+    divided by the node's valid-cell area share when ``coverage_scaling`` (the
+    CwatM land mask drops sea-dominated cells of islands and coasts). The node
+    budgets of the GCMs are then combined with ``gcm_statistic``.
+
+    qtot (total runoff) and atotww (total actual withdrawal of all sectors,
+    including present-day thermal cooling) are monthly means in kg m-2 s-1.
+    qtot is LOCAL runoff: a deficit cell (withdrawal fed by upstream inflow,
+    reservoirs or groundwater) is set to zero and does not offset surplus cells
+    of the same node. The net (offsetting) balance is kept as a diagnostic.
+    """
+    import calendar
+    from pathlib import Path
+
+    import rasterio
+
+    if not 0 <= environmental_flow_share <= 1 or not 0 <= energy_sector_share <= 1:
+        raise ValueError("environmental_flow_share and energy_sector_share must be in [0, 1]")
+    if gcm_statistic not in ("median", "mean", "min", "max"):
+        raise ValueError("gcm_statistic must be median, mean, min or max")
+    y0, y1 = (int(y) for y in years)
+    if y1 < y0:
+        raise ValueError("cwatm years must be [first, last]")
+    root = Path(cwatm_dir)
+    nodes = regions["name"].to_numpy()
+
+    def path(gcm, var, y, m):
+        return root / gcm / ssp / f"{var}_tif_files" / f"{var}_{y}{m:02d}.tif"
+
+    W = _cwatm_cell_weights(path(gcms[0], "qtot", y0, 1), regions)
+    area = W.sum(axis=1)
+    per_gcm = {k: {} for k in ("budget", "qtot", "atotww", "net", "deficit", "coverage")}
+    for gcm in gcms:
+        frames = {k: np.zeros((len(nodes), 12)) for k in ("budget", "qtot", "atotww", "net", "deficit")}
+        valid_share = None
+        for m in MONTHS:
+            clim = {}
+            for var in ("qtot", "atotww"):
+                acc = None
+                for y in range(y0, y1 + 1):
+                    f = path(gcm, var, y, m)
+                    if not f.exists():
+                        raise FileNotFoundError(f"Missing CwatM file {f}")
+                    with rasterio.open(f) as r:
+                        a = r.read(1, masked=True)
+                    vals = a.filled(0.0).astype("float64").ravel()
+                    if not np.isfinite(vals).all() or (vals < 0).any():
+                        raise ValueError(f"Invalid CwatM values in {f}")
+                    if valid_share is None:
+                        valid = (~np.ma.getmaskarray(a)).ravel().astype(float)
+                        valid_share = np.divide(W @ valid, area, out=np.zeros_like(area), where=area > 0)
+                    # kg m-2 s-1 -> m^3 per m^2 over the month
+                    vals = vals * calendar.monthrange(y, m)[1] * 86400 / 1000.0
+                    acc = vals if acc is None else acc + vals
+                clim[var] = acc / (y1 - y0 + 1)
+            residual = (1.0 - environmental_flow_share) * clim["qtot"] - clim["atotww"]
+            frames["budget"][:, m - 1] = W @ np.clip(residual, 0.0, None)
+            frames["deficit"][:, m - 1] = W @ np.clip(residual, None, 0.0)
+            frames["net"][:, m - 1] = W @ residual
+            frames["qtot"][:, m - 1] = W @ clim["qtot"]
+            frames["atotww"][:, m - 1] = W @ clim["atotww"]
+        if coverage_scaling:
+            if (valid_share <= 0).any():
+                raise ValueError(f"CwatM {gcm}: nodes without valid cells: {nodes[valid_share <= 0].tolist()}")
+            for k in frames:
+                frames[k] = frames[k] / valid_share[:, None]
+        for k, v in frames.items():
+            per_gcm[k][gcm] = pd.DataFrame(v * (energy_sector_share if k == "budget" else 1.0),
+                                           index=nodes, columns=MONTHS)
+        per_gcm["coverage"][gcm] = pd.Series(valid_share, index=nodes)
+
+    stack = np.stack([per_gcm["budget"][g].to_numpy() for g in gcms])
+    combine = {"median": np.median, "mean": np.mean, "min": np.min, "max": np.max}[gcm_statistic]
+    out = pd.DataFrame(combine(stack, axis=0), index=nodes, columns=MONTHS)
+    if diagnostics is not None:
+        for k in ("qtot", "atotww", "net", "deficit"):
+            diagnostics[f"{k}_m3"] = pd.DataFrame(
+                combine(np.stack([per_gcm[k][g].to_numpy() for g in gcms]), axis=0), index=nodes, columns=MONTHS)
+        diagnostics["gcm_min_m3"] = pd.DataFrame(stack.min(axis=0), index=nodes, columns=MONTHS)
+        diagnostics["gcm_max_m3"] = pd.DataFrame(stack.max(axis=0), index=nodes, columns=MONTHS)
+        diagnostics["coverage"] = pd.concat(per_gcm["coverage"], axis=1).min(axis=1)
+        diagnostics["per_gcm_budget_m3"] = per_gcm["budget"]
+    logger.info(
+        "CwatM %s %d-%d (%s of %d GCMs), EF=%.2f: remaining withdrawal availability %.1f km^3/yr "
+        "(net balance %.1f km^3/yr, ignored cell deficits %.1f km^3/yr).",
+        ssp, y0, y1, gcm_statistic, len(gcms), environmental_flow_share, out.to_numpy().sum() / 1e9,
+        diagnostics["net_m3"].to_numpy().sum() / 1e9 if diagnostics is not None else np.nan,
+        diagnostics["deficit_m3"].to_numpy().sum() / 1e9 if diagnostics is not None else np.nan,
+    )
+    return out
+
+
 def package_availability(
     source: str,
     nodes: pd.DataFrame,
@@ -707,6 +845,24 @@ def package_availability(
             diagnostics=diagnostics,
             factor_bounds=tuple(avail_cfg.get("climate_factor_bounds", (0.25, 4.0))),
         )
+    elif source == "cwatm":
+        cw = avail_cfg.get("cwatm", {}) or {}
+        withdrawal = cwatm_availability(
+            regions=regions,
+            cwatm_dir=cw["directory"],
+            ssp=cw.get("ssp", "SSP126"),
+            years=tuple(cw.get("years", (2036, 2065))),
+            gcms=tuple(cw.get("gcms", CWATM_GCMS)),
+            gcm_statistic=cw.get("gcm_statistic", "median"),
+            environmental_flow_share=float(avail_cfg.get("environmental_flow_share", 0.6)),
+            energy_sector_share=float(avail_cfg.get("energy_sector_share", 1.0)),
+            coverage_scaling=bool(cw.get("coverage_scaling", True)),
+            diagnostics=diagnostics,
+        )
+        # CwatM supplies no consumptive-use field: the consumption table is a
+        # copy for pipeline compatibility and must never be enforced
+        # (checked in build_inputs).
+        out = {"withdrawal": withdrawal, "consumption": withdrawal.copy()}
     elif source == "synthetic":
         # The synthetic placeholder has no competition term, so both quantities
         # get the same matrix; the return type is still normalised to a dict.
@@ -714,7 +870,7 @@ def package_availability(
     else:
         raise ValueError(
             f"Unknown water.availability.data_source '{source}' "
-            "(expected 'era5_aqueduct' or 'synthetic')."
+            "(expected 'era5_aqueduct', 'cwatm' or 'synthetic')."
         )
 
     available = {}
@@ -755,6 +911,11 @@ def package_availability(
 def hydrology_source_paths(availability):
     """All raw inputs, including shapefile attribute/projection sidecars."""
     from pathlib import Path
+    if availability.get("data_source", "era5_aqueduct") == "cwatm":
+        cw = availability.get("cwatm", {}) or {}
+        # The 30 960 extracted rasters are identified through the archive they
+        # were unpacked from and the provider's clipping log, not file by file.
+        return [Path(p) for p in (cw.get("archive"), Path(cw["directory"]) / "clip_log.txt") if p]
     if availability.get("data_source", "era5_aqueduct") != "era5_aqueduct":
         return []
     shape = Path(availability["hybas_file"].format(level=int(availability.get("hybas_level", 6))))
@@ -765,8 +926,38 @@ def hydrology_source_paths(availability):
     return paths
 
 
+def cwatm_budget_records(available, details, availability):
+    """Budget rows of the CwatM source with every term needed to rebuild them."""
+    cw = availability.get("cwatm", {}) or {}
+    years = tuple(int(y) for y in cw.get("years", (2036, 2065)))
+    rows = []
+    for q, frame in available.items():
+        for node in frame.index:
+            physical = node != "EU"
+            for month in MONTHS:
+                row = dict(node=node, quantity=q, month=month, budget_m3=float(frame.at[node, month]),
+                           unit="m3/month", spatial_basis="cwatm_cells" if physical else "synthetic_EU_mean",
+                           data_source="cwatm", cwatm_method=CWATM_METHOD,
+                           scenario=cw.get("ssp", "SSP126"), cwatm_years=f"{years[0]}-{years[1]}",
+                           gcm_statistic=cw.get("gcm_statistic", "median"),
+                           environmental_flow_share=float(availability.get("environmental_flow_share", .6)),
+                           energy_sector_share=float(availability.get("energy_sector_share", 1.)),
+                           coverage_scaling=bool(cw.get("coverage_scaling", True)),
+                           enforced=(q == "withdrawal"))
+                if physical:
+                    for key, col in (("qtot_m3", "qtot_m3"), ("atotww_m3", "atotww_m3"),
+                                     ("net_m3", "net_residual_m3"), ("deficit_m3", "cell_deficit_m3"),
+                                     ("gcm_min_m3", "gcm_min_m3"), ("gcm_max_m3", "gcm_max_m3")):
+                        row[col] = float(details[key].at[node, month])
+                    row["valid_cell_share"] = float(details["coverage"].at[node])
+                rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def budget_records(available, details, availability, source):
     """Expose model-ready budgets alongside every multiplicative proxy term."""
+    if source == "cwatm":
+        return cwatm_budget_records(available, details, availability)
     rows = []
     fields = _normalise_competition_field(availability.get("competition_field"))
     for q, frame in available.items():
@@ -810,9 +1001,12 @@ def build_inputs(nodes, regions, availability, outputs, source_files=()):
     import hashlib
     import json
     availability = dict(availability)
-    if availability.get("pressure_method", PRESSURE_METHOD) != PRESSURE_METHOD:
-        raise ValueError(f"Unsupported pressure_method {availability['pressure_method']!r}; only {PRESSURE_METHOD!r} is implemented")
     source = availability.get("data_source", "era5_aqueduct")
+    if source == "cwatm" and availability.get("constrain_consumption", True):
+        raise ValueError("data_source 'cwatm' provides no consumptive-use data: "
+                         "set water.availability.constrain_consumption: false")
+    if source != "cwatm" and availability.get("pressure_method", PRESSURE_METHOD) != PRESSURE_METHOD:
+        raise ValueError(f"Unsupported pressure_method {availability['pressure_method']!r}; only {PRESSURE_METHOD!r} is implemented")
     details = {}
     try:
         available = package_availability(source, nodes, regions, availability, diagnostics=details)
@@ -834,6 +1028,14 @@ def build_inputs(nodes, regions, availability, outputs, source_files=()):
         reconstructed = (d.runoff_m3 * d.climate_factor * (1 - d.environmental_flow_share)
                          * d.energy_sector_share * (1 - d.pressure) ** d.stress_exponent)
         np.testing.assert_allclose(d.budget_m3, reconstructed, rtol=1e-12, atol=1e-6)
+    if source == "cwatm":
+        d = table.loc[table.spatial_basis.eq("cwatm_cells") & table.quantity.eq("withdrawal")]
+        # The positive-part budget can never be below the offsetting net balance,
+        # nor above the EF-adjusted runoff (all scaled by the energy share).
+        share = d.energy_sector_share
+        if ((d.budget_m3 < share * d.net_residual_m3 - 1e-3).any()
+                or (d.budget_m3 > share * (1 - d.environmental_flow_share) * d.qtot_m3 + 1e-3).any()):
+            raise ValueError("CwatM budget outside [net residual, (1-EF) runoff]")
     for q in QUANTITIES:
         p = Path(outputs[f"water_potentials_{q}"]); p.parent.mkdir(parents=True, exist_ok=True)
         available[q].rename_axis("name").to_csv(p)
@@ -858,19 +1060,34 @@ def build_inputs(nodes, regions, availability, outputs, source_files=()):
         records.append(record)
     with table_path.open("rb") as stream:
         table_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    if source == "cwatm":
+        formula = ("energy_share * sum_cells area * max(0, (1-EF) * qtot - atotww), monthly climatology over "
+                   "cwatm.years per GCM, divided by the valid-cell area share, then gcm_statistic over GCMs")
+        limitations = [
+            "qtot is local runoff; cells whose withdrawal exceeds (1-EF) runoff (upstream inflow, reservoirs, "
+            "groundwater) are set to zero and do not offset other cells (see net_residual_m3, cell_deficit_m3).",
+            "atotww includes present-day thermal-power cooling; with constraint_scope 'emerging' conventional "
+            "thermal plants are excluded from the constraint to avoid double counting.",
+            "Units assumed kg m-2 s-1 (confirmed by the data provider, 2026-11-27); Gregorian month lengths.",
+            "Consumption budget is a copy of the withdrawal budget and is not enforced.",
+            "EU budget is the arithmetic mean of physical-node budgets; no physical catchment.",
+        ]
+    else:
+        formula = "runoff_m3 * climate_factor * (1-EF) * energy_share * (1-pressure)**exponent"
+        limitations = ["Pressure discount is a scenario proxy, not measured other-sector allocation.",
+            "Future monthly pressure = min(basin historical monthly pressure x official annual target/reference "
+            "change of the same pathway, 1), then area-weighted to nodes; seasonal shape per basin is unchanged.",
+            "Historical monthly pressure (1979-2019 trend, target 2019) is taken to represent the reference year.",
+            "Local ERA5 runoff is not Aqueduct routed available blue water.",
+            "The main case assumes thermal cooling is excluded from background demand; coverage remains unverified."]
     manifest = dict(schema_version=1, model_interface="node,quantity,month,budget_m3,unit",
         table=str(table_path), table_sha256=table_hash, rows=len(table), data_source_used=source,
         availability=availability, sources=records,
         code_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (
             REPO / "scripts/water/build_water_potentials.py", REPO / "scripts/water/model_inputs.py")},
-        formula="runoff_m3 * climate_factor * (1-EF) * energy_share * (1-pressure)**exponent",
+        formula=formula,
         eu_rule="EU budget is the arithmetic mean of physical-node budgets; no physical catchment",
-        limitations=["Pressure discount is a scenario proxy, not measured other-sector allocation.",
-            "Future monthly pressure = min(basin historical monthly pressure x official annual target/reference "
-            "change of the same pathway, 1), then area-weighted to nodes; seasonal shape per basin is unchanged.",
-            "Historical monthly pressure (1979-2019 trend, target 2019) is taken to represent the reference year.",
-            "Local ERA5 runoff is not Aqueduct routed available blue water.",
-            "The main case assumes thermal cooling is excluded from background demand; coverage remains unverified."])
+        limitations=limitations)
     Path(outputs["water_budget_metadata"]).write_text(json.dumps(manifest, indent=2, default=str) + "\n")
     logger.info("Wrote %d monthly budget rows to %s", len(table), table_path)
     return table
@@ -913,6 +1130,11 @@ def main():
     availability = cfg["sector"]["water"]["availability"].copy()
     for key in ("aqueduct_file", "aqueduct_monthly_file", "hybas_file"):
         if availability.get(key): availability[key] = str(REPO / availability[key])
+    if availability.get("cwatm"):
+        availability["cwatm"] = dict(availability["cwatm"])
+        for key in ("directory", "archive"):
+            if availability["cwatm"].get(key):
+                availability["cwatm"][key] = str(REPO / availability["cwatm"][key])
     availability["cutout"] = str(args.cutout or REPO / cfg["atlite"]["cutout_directory"] / (cfg["atlite"]["default_cutout"] + ".nc"))
     output = args.output_dir or (REPO / "resources/water/model_inputs" / cfg["run"].get("prefix", "") / (args.scenario or str(cfg["run"].get("name") or "default")))
     stem = f"s_{args.clusters}_{args.horizon}"

@@ -123,6 +123,35 @@ def _capture_water(n, month_sns, w_m, intensity_col, loc_of):
     return out
 
 
+def _excluded_link_water(n, month_sns, w_m, port, carriers):
+    """
+    Water drawn through ``bus{port}`` by Links of the excluded ``carriers``.
+
+    Returns {water bus: expression [m^3]}. Used for constraint_exclude_carriers
+    and constraint_scope 'emerging': the water of these technologies stays in the accounting (it flows
+    through the water bus and its supply generator) but is removed from the
+    left-hand side, because the background withdrawal (CwatM atotww) already
+    contains it. PyPSA port flow is -efficiency{port} * p, so the water is
+    -efficiency{port} * p * weighting.
+    """
+    if not carriers or f"bus{port}" not in n.links.columns:
+        return {}
+    bus_col, eff_col = f"bus{port}", f"efficiency{port}"
+    eff = pd.to_numeric(n.links[eff_col], errors="coerce")
+    idx = n.links.index[n.links.carrier.isin(carriers) & n.links[bus_col].ne("")
+                        & n.links[bus_col].notna() & eff.lt(0)]
+    if idx.empty:
+        return {}
+    p = n.model[LINK_P]
+    per_link = ((p.loc[month_sns, idx] * (-eff.loc[idx])) * w_m).sum("snapshot")
+    out = {}
+    buses = n.links.loc[idx, bus_col]
+    for bus in buses.unique():
+        names = idx[buses.values == bus]
+        out[bus] = per_link.sel(Link=names).sum("Link")
+    return out
+
+
 def _add_monthly_water_constraint(
     n,
     snapshots,
@@ -132,6 +161,8 @@ def _add_monthly_water_constraint(
     pv_intensity_col=None,
     capture_intensity_col=None,
     shadow_prices=False,
+    excluded_carriers=(),
+    include_existing=True,
 ):
     """
     Add monthly per-bus water constraints for a set of water-supply generators.
@@ -154,6 +185,12 @@ def _add_monthly_water_constraint(
     shadow_prices : bool
         Register ``n.global_constraints`` rows and prefix the constraint names
         so that the duals are stored on the network.
+    excluded_carriers : iterable of str
+        Link carriers whose water-port flow is removed from the left-hand side
+        (constraint_exclude_carriers / scope 'emerging'); they are still tracked.
+    include_existing : bool
+        Whether the existing fixed-capacity generators (e.g. the nuclear fleet)
+        count towards the limit.
     """
     gens = n.generators.index[n.generators.carrier == gen_carrier]
     if gens.empty:
@@ -187,7 +224,7 @@ def _add_monthly_water_constraint(
     # dispatch enters the constraint directly.
     ex_col = _existing_intensity_col(quantity)
     existing = pd.Index([])
-    if ex_col and ex_col in n.generators.columns:
+    if include_existing and ex_col and ex_col in n.generators.columns:
         existing = n.generators.index[n.generators[ex_col].fillna(0) > 0]
 
     loc_of = n.generators["bus"].map(n.buses.location)
@@ -214,12 +251,19 @@ def _add_monthly_water_constraint(
         capture_by_loc = _capture_water(
             n, month_sns, w_m, capture_intensity_col, link_loc
         )
+        port = 5 if quantity == "withdrawal" else 6
+        excluded_by_bus = _excluded_link_water(n, month_sns, w_m, port, set(excluded_carriers))
 
         for g in active.index:
             bus = loc_of[g]
 
             # water supplied to this bus over the month [m^3]
             lhs = (p.loc[month_sns, g] * w_m).sum()
+
+            # minus conventional technologies already in the background demand
+            water_bus = n.generators.at[g, "bus"]
+            if water_bus in excluded_by_bus:
+                lhs = lhs - excluded_by_bus[water_bus]
 
             # plus PV panel-cleaning water consumed at the same location
             if len(pv):
@@ -261,13 +305,15 @@ def _add_monthly_water_constraint(
 
     logger.info(
         "Water constraint: added monthly %s limits for %d water buses across "
-        "%d months%s%s%s%s.",
+        "%d months%s%s%s%s%s.",
         quantity,
         len(gens),
         n_added,
         f" (incl. PV cleaning on {len(pv)} generators)" if len(pv) else "",
         f" (incl. {len(existing)} existing fixed generators)" if len(existing) else "",
         " (incl. carbon-capture water)" if capture_by_loc else "",
+        f" (excl. process water of {len(set(excluded_carriers))} carriers)"
+        if excluded_carriers else "",
         " [shadow prices recorded in global_constraints]" if shadow_prices else "",
     )
 
@@ -290,6 +336,30 @@ def custom_extra_functionality(n, snapshots, snakemake):
     shadow = bool(avail_cfg.get("shadow_prices", False))
     do_consumption = bool(avail_cfg.get("constrain_consumption", True))
     do_withdrawal = bool(avail_cfg.get("constrain_withdrawal", True))
+
+    # 'all': every tracked energy water use counts (v1-v6).
+    # 'emerging': the background withdrawal already contains present-day
+    # conventional plants (CwatM atotww includes thermal cooling), so only
+    # emerging technologies count; conventional ones stay tracked only.
+    scope = avail_cfg.get("constraint_scope", "all")
+    if scope not in ("all", "emerging"):
+        raise ValueError("water.availability.constraint_scope must be 'all' or 'emerging'")
+    # constraint_exclude_carriers are tracked but never count towards the cap,
+    # whatever the scope (e.g. industrial SMR / Haber-Bosch already contained
+    # in the background withdrawal without a reference-year credit).
+    excluded = tuple(avail_cfg.get("constraint_exclude_carriers", []) or [])
+    if scope == "emerging":
+        excluded = excluded + tuple(avail_cfg.get("conventional_carriers", []) or [])
+        if not avail_cfg.get("conventional_carriers"):
+            raise ValueError("constraint_scope 'emerging' requires availability.conventional_carriers")
+    excluded = tuple(dict.fromkeys(excluded))
+    unknown = set(excluded).difference(n.links.carrier.unique())
+    if unknown:
+        logger.info("Water: excluded carriers without links in this network: %s", sorted(unknown))
+    include_existing = scope == "all"
+    if excluded or not include_existing:
+        logger.info("Water: constraint scope %r; excluded from the limit (still tracked): %s%s.", scope,
+                    sorted(excluded), " and existing fixed generators" if not include_existing else "")
 
     # `availability.enable: true` with BOTH quantity switches off is almost
     # certainly a mistake: it prepares the whole availability machinery (24
@@ -330,6 +400,8 @@ def custom_extra_functionality(n, snapshots, snakemake):
                 "water_capture_consumption_intensity" if capture_on else None
             ),
             shadow_prices=shadow,
+            excluded_carriers=excluded,
+            include_existing=include_existing,
         )
 
     if do_withdrawal:
@@ -344,4 +416,6 @@ def custom_extra_functionality(n, snapshots, snakemake):
                 "water_capture_withdrawal_intensity" if capture_on else None
             ),
             shadow_prices=shadow,
+            excluded_carriers=excluded,
+            include_existing=include_existing,
         )

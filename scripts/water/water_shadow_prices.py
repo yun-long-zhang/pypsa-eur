@@ -165,11 +165,62 @@ def _monthly_water_use(n, quantity):
     return use.fillna(0.0)
 
 
+def _constraint_exclusions(n):
+    """Carriers / existing generators left out of the cap (see custom_extra_functionality)."""
+    avail = ((n.meta or {}).get("sector", {}).get("water", {}) or {}).get("availability", {}) or {}
+    scope = avail.get("constraint_scope", "all")
+    excluded = list(avail.get("constraint_exclude_carriers", []) or [])
+    if scope == "emerging":
+        excluded += list(avail.get("conventional_carriers", []) or [])
+    return tuple(dict.fromkeys(excluded)), scope != "emerging"
+
+
+def _excluded_water_use(n, quantity, carriers, include_existing):
+    """Monthly water [m^3] by location that is tracked but not in the cap's left-hand side."""
+    weights = n.snapshot_weightings.generators
+    month = n.snapshots.month
+    out = pd.DataFrame(0.0, index=range(1, 13), columns=[])
+    port = 5 if quantity == "withdrawal" else 6
+    bus_col, eff_col = f"bus{port}", f"efficiency{port}"
+    if carriers and bus_col in n.links.columns:
+        eff = pd.to_numeric(n.links[eff_col], errors="coerce")
+        idx = n.links.index[n.links.carrier.isin(carriers) & n.links[bus_col].ne("")
+                            & n.links[bus_col].notna() & eff.lt(0)]
+        if len(idx):
+            w = n.links_t.p0[idx].mul(weights, axis=0).mul(-eff.loc[idx], axis=1)
+            w = w.set_axis(n.links.loc[idx, bus_col].map(n.buses.location).values, axis=1)
+            w = w.T.groupby(level=0).sum().T
+            out = out.add(pd.DataFrame({m: w.loc[month == m].sum() for m in range(1, 13)}).T, fill_value=0.0)
+    ex_col = f"water_existing_{quantity}_intensity"
+    if not include_existing and ex_col in n.generators.columns:
+        ex = n.generators.index[n.generators[ex_col].fillna(0) > 0]
+        if len(ex):
+            w = n.generators_t.p[ex].mul(weights, axis=0).mul(n.generators.loc[ex, ex_col], axis=1)
+            w = w.set_axis(n.generators.loc[ex, "bus"].map(n.buses.location).values, axis=1)
+            w = w.T.groupby(level=0).sum().T
+            out = out.add(pd.DataFrame({m: w.loc[month == m].sum() for m in range(1, 13)}).T, fill_value=0.0)
+    return out.fillna(0.0)
+
+
+def constraint_water_use(n, quantity, rules_from=None):
+    """
+    Left-hand side of the monthly cap before the fixed baseline is subtracted.
+
+    ``rules_from`` applies another network's exclusion rules, e.g. to measure an
+    uncapped twin on the capped run's constraint basis.
+    """
+    use = _monthly_water_use(n, quantity)
+    carriers, include_existing = _constraint_exclusions(rules_from if rules_from is not None else n)
+    if carriers or not include_existing:
+        use = use.sub(_excluded_water_use(n, quantity, carriers, include_existing), fill_value=0.0)
+    return use
+
+
 def add_utilisation(n, df, snapshots_month):
     """Attach the modelled use and utilisation ratio, including PV and capture."""
     if df.empty:
         return df
-    cache = {q: _monthly_water_use(n, q) for q in df["quantity"].unique()}
+    cache = {q: constraint_water_use(n, q) for q in df["quantity"].unique()}
 
     used = []
     for _, r in df.iterrows():

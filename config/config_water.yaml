@@ -847,7 +847,10 @@ sector:
     # v6 (2026-11-04) scales monthly pressure per basin by the official annual
     # target/reference change before node aggregation (see pressure_method).
     # v4/v5 archives predate these corrections and must not be overwritten.
-    methodology_version: 6
+    # v7 (2026-11-27) replaces ERA5 x Aqueduct by CwatM (ISIMIP3b) simulated
+    # runoff and other-sector withdrawal, EF 0.6 (sensitivity 0.4/0.8), and
+    # constrains only emerging technologies (constraint_scope: emerging).
+    methodology_version: 7
     # Process demand is identical to the non-CC twin, plus capture-island water.
     process_intensity_inheritance:
       biomass-to-methanol CC: biomass-to-methanol
@@ -909,22 +912,21 @@ sector:
     # ------------------------------------------------------------------
 
     availability:
-      # Main case (2026-11-01): assume Aqueduct demand excludes thermal-power
-      # cooling. Constrain full modelled energy use; no 2020 water credit.
-      # This is a documented coverage assumption, not verified 2023 input scope.
-      # Other energy processes may overlap industrial demand; budget is a proxy.
-      # total: constrain full energy use with the CURRENT methodology version.
-      # incremental: sensitivity case subtracting a FIXED reference CSV.
-      # Frozen 2020 fleet/activity baseline, NOT 2050 surviving-asset dispatch.
-      # Baseline data must be prepared before running the incremental suite.
-      accounting: total
-      # The following reference fields are read only in incremental mode.
-      # Keep 2020 for historical comparison; it does not enlarge total caps.
-      baseline_year: 2020
-      baseline_file: resources/water/baselines/stock_2020_s_39_v6.csv
-      # Obtain monthly baseline use from a 2020 fixed-existing-stock dispatch run.
-      # 2020 is the selected current-system base year, not the machine's clock year.
-      baseline_activity_method: fixed_stock_optimization
+      # v7 main case (2026-11-27): CwatM atotww (2015soc) already contains the
+      # cooling water of the thermal fleet operating in 2015. ALL energy water
+      # use is constrained and that fixed 2015 reference is subtracted, i.e.
+      # growth above 2015 uses the remaining availability and retirements are
+      # credited as recovered water. (v1-v6 main case: total, no credit.)
+      # total: constrain full energy use, no reference subtracted.
+      # incremental: subtract the FIXED reference CSV below.
+      accounting: incremental
+      # Reference year = socio-economic base year of the CwatM withdrawal data.
+      baseline_year: 2015
+      baseline_file: resources/water/baselines/thermal_2015_s_39_v7.csv
+      # Built by scripts/water/build_water_thermal_reference.py: Eurostat 2015
+      # generation x the model's own intensities, allocated to nodes by fleet.
+      # (The v4-v6 incremental sensitivity used a 2020 fixed-stock dispatch.)
+      baseline_activity_method: official_generation_x_model_intensity
       # Enforce the monthly per-node cap. Requires `water.enable: true`.
       # Set false to keep tracking without any limit (the counterfactual
       # baseline for `scripts/water/water_scenario_analysis.py`).
@@ -934,7 +936,42 @@ sector:
       # If withdrawal <= its cap implies consumption <= its cap, the latter
       # is redundant; near-identical both/withdrawal outcomes are expected.
       constrain_withdrawal: true
-      constrain_consumption: true
+      # v7: CwatM has no consumptive-use field, so only withdrawal is capped.
+      constrain_consumption: false
+      # Which energy water uses count towards the cap.
+      #   all:      every tracked use (v1-v6).
+      #   emerging: CwatM atotww already contains present-day thermal cooling and
+      #             industrial process water, so the carriers below are tracked
+      #             but excluded from the cap (also the existing nuclear fleet,
+      #             i.e. the fixed nuclear generators). NEW nuclear (extendable
+      #             'nuclear' links) is additional demand and counts (2026-11-27).
+      #             Carbon-capture island water and PV cleaning always count.
+      # v7 main: 'all' with the 2015 reference (incremental accounting).
+      # 'emerging' + conventional_carriers is the alternative 'replacement'
+      # framing (conventional plants never count), kept for sensitivity.
+      constraint_scope: all
+      # Always tracked but never counted: existing-industry processes whose
+      # 2015 water is in atotww but which have no reference-year credit.
+      constraint_exclude_carriers:
+        - SMR
+        - SMR CC
+        - Haber-Bosch
+      conventional_carriers:
+        - CCGT
+        - OCGT
+        - coal
+        - lignite
+        - oil
+        - urban central gas CHP
+        - urban central gas CHP CC
+        - urban central solid biomass CHP
+        - urban central solid biomass CHP CC
+        - waste CHP
+        - waste CHP CC
+        - biomass boiler
+        - SMR
+        - SMR CC
+        - Haber-Bosch
       # Persist the dual of every binding monthly constraint into
       # `n.global_constraints` as a `water_<quantity>_limit_m<month>_<bus>` row
       # (mu in EUR/m^3, negative for a binding '<=' cap). PyPSA can only store a
@@ -946,7 +983,17 @@ sector:
       #   Aqueduct 4.0 climate-change factor (relative only -- Aqueduct 'ba' is
       #   transit water and cannot be summed over nested sub-basins).
       # 'synthetic': placeholder, do not publish.
-      data_source: era5_aqueduct
+      # 'cwatm' (v7): per 0.5 deg cell max(0, (1-EF)*qtot - atotww), monthly
+      #   climatology, summed to nodes, GCM statistic. Withdrawal only.
+      data_source: cwatm
+      cwatm:
+        directory: data/water/CwatM_regions_onshore_base_s_39
+        archive: data/water/CwatM_regions_onshore_base_s_39.rar
+        ssp: SSP126            # main; SSP370 / SSP585 sensitivity
+        years: [2036, 2065]    # 30-year climatology centred on 2050
+        gcms: [GFDL-ESM4, IPSL-CM6A-LR, MPI-ESM1-2-HR, MRI-ESM2-0, UKESM1-0-LL]
+        gcm_statistic: median  # min / max as sensitivity
+        coverage_scaling: true # islands/coasts lose sea-dominated cells
       aqueduct_file: "data/water/raw/aqueduct40/CVS/Aqueduct40_future_annual_y2023m07d05.csv"
       hybas_file: "data/water/raw/hydrobasins/hybas_eu_lev{level:02d}_v1c.shp"
       hybas_level: 6
@@ -978,7 +1025,8 @@ sector:
       #       --availability --avail-group both
       # (the EF value is baked into the potentials CSV, NOT resolved at run
       # time, so each variant needs isolated resource paths).
-      environmental_flow_share: 0.50
+      # v7: 0.60 main, 0.40 / 0.80 sensitivity (share reserved for ecology).
+      environmental_flow_share: 0.60
       # Pressure is a proxy for competition, NOT measured other-sector demand.
       # Keep the historical 1% floor as an explicit sensitivity assumption.
       stress_cap: 0.99

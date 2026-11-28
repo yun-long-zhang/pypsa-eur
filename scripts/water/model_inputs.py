@@ -49,7 +49,27 @@ def read_budget_table(path, quantity, nodes, availability=None):
     expected = pd.MultiIndex.from_product([nodes, QUANTITIES, range(1, 13)], names=keys)
     if len(expected.difference(pd.MultiIndex.from_frame(frame[keys]))):
         raise ValueError(f"Incomplete water budget: all nodes, both quantities and 12 months are required: {path}")
-    if availability:
+    if availability and availability.get("data_source") == "cwatm":
+        cw = availability.get("cwatm", {}) or {}
+        years = tuple(int(y) for y in cw.get("years", (2036, 2065)))
+        expected_values = {
+            "data_source": "cwatm",
+            "scenario": cw.get("ssp", "SSP126"),
+            "cwatm_years": f"{years[0]}-{years[1]}",
+            "gcm_statistic": cw.get("gcm_statistic", "median"),
+            "environmental_flow_share": float(availability.get("environmental_flow_share", 0.6)),
+            "energy_sector_share": float(availability.get("energy_sector_share", 1.0)),
+        }
+        for key, value in expected_values.items():
+            if key not in frame:
+                raise ValueError(f"Water budget lacks scenario provenance {key}: {path}")
+            matches = (np.isclose(frame[key], value).all()
+                       if isinstance(value, float) else frame[key].astype(str).eq(str(value)).all())
+            if not matches:
+                raise ValueError(f"Water budget {key} differs from requested configuration: {path}")
+        if quantity == "consumption" and availability.get("constrain_consumption", True):
+            raise ValueError(f"CwatM budget has no consumption data; consumption must not be constrained: {path}")
+    elif availability:
         # A scenario must not silently reuse a table made with another EF,
         # climate pathway or pressure mapping.
         for key in ("scenario", "reference_scenario", "environmental_flow_share",
