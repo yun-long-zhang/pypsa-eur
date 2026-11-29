@@ -6,6 +6,7 @@
 rule solve_network:
     """Optimises investment and dispatch for one planning horizon to minimise total system cost."""
     input:
+        unpack(input_soft_fork_solve),  # soft fork (rules/water.smk)
         network=resources("networks/composed_{horizon}.nc"),
     output:
         network=RESULTS + "networks/solved_{horizon}.nc",

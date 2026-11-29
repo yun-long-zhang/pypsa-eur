@@ -1094,6 +1094,12 @@ sector:
     biomass:
       min_degree: 1
       max_offshore_distance: .inf
+    oil:
+      min_degree: 1
+      max_offshore_distance: .inf
+    methanol:
+      min_degree: 1
+      max_offshore_distance: .inf
   gas_network: true
   H2_retrofit: false
   H2_retrofit_capacity_per_CH4: 0.6
@@ -1171,6 +1177,31 @@ sector:
       oil: 125
   endogenous_sectors: []
   hbi_relocation: false
+  electrobiofuel:
+    e_biomethanol: false
+    biogas_to_methanol: false
+    biogas_to_methanol_cc: false
+    e_biogas_methanol: false
+    electrobiofuels: false
+    e_bioSNG: false
+    grey_methanol: false
+    blue_methanol: false
+    fossil_methanol_efficiency: 0.45
+    cost_factor: 1.0
+    biogas_transport_cost: 0.7
+    use_biofuel_waste_heat: 0.25
+    use_biosng_waste_heat: 0.25
+  liquid_fuel_supply:
+    regional_oil: false
+    regional_methanol: false
+    transport_cost:
+      oil: 0.013
+      methanol: 0.027
+  h2_electrolysis_limit:
+    enable: false
+    max_production: .inf
+  water:
+    enable: false
 
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration/#industry_cf
 industry:

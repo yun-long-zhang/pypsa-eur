@@ -238,6 +238,7 @@ def get_compose_inputs(w):
         "scripts/_helpers.py",
     ]
 
+    inputs.update(input_soft_fork_compose(w))  # soft fork (rules/water.smk)
     return inputs
 
 

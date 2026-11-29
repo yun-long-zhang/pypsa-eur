@@ -34,6 +34,8 @@ import yaml
 from linopy.constants import SolverStatus, TerminationCondition
 from pypsa.descriptors import get_activity_mask
 
+from scripts.electrobiofuel import add_h2_electrolysis_limit
+from scripts.water.tracking import reset_water_supply_costs
 from scripts._benchmark import memory_logger
 from scripts._helpers import (
     configure_logging,
@@ -533,6 +535,10 @@ def prepare_network(
             t.static["capital_cost"] += (
                 1e-1 + 2e-2 * (np.random.random(len(t.static)) - 0.5)
             ) * t.static["length"]
+
+        # soft fork: water supplies are accounting ledgers; tie-break noise must
+        # not price them (scripts/water/tracking.py)
+        reset_water_supply_costs(n, config)
 
     if solve_opts.get("nhours"):
         nhours = solve_opts["nhours"]
@@ -1280,6 +1286,9 @@ def extra_functionality(
 
     if config["sector"]["imports"]["enable"]:
         add_import_limit_constraint(n, snapshots)
+
+    # soft fork: annual cap on electrolytic hydrogen (scripts/electrobiofuel.py)
+    add_h2_electrolysis_limit(n, snapshots)
 
     if n.params.custom_extra_functionality:
         source_path = n.params.custom_extra_functionality

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Contributors to PyPSA-Eur <https://github.com/pypsa/pypsa-eur>
+#
+# SPDX-License-Identifier: CC0-1.0
+# Soft-fork test: use together with config.overnight.yaml, e.g.
+#   snakemake -c4 --configfile config/test/config.overnight.yaml config/test/config.electrobiofuel.yaml
+run:
+  name: "test-electrobiofuel"
+
+costs:
+  year: 2040
+  custom_cost_fn:
+  - data/custom_costs.csv
+  - data/custom_costs_electrobiofuel.csv
+
+sector:
+  biomass_spatial: true
+  biomass_transport: true
+  regional_oil_demand: true
+  methanol:
+    regional_methanol_demand: true
+  electrobiofuels: false   # upstream variant off; own parametrisation below
+  electrobiofuel:
+    e_biomethanol: true
+    biogas_to_methanol: true
+    biogas_to_methanol_cc: true
+    e_biogas_methanol: true
+    electrobiofuels: true
+    e_bioSNG: true
+    grey_methanol: true
+    blue_methanol: true
+  liquid_fuel_supply:
+    regional_oil: true
+    regional_methanol: true
+  h2_electrolysis_limit:
+    enable: true
+    max_production: 1000
+
+solving:
+  check_objective:
+    enable: false   # expected value of the upstream test does not apply

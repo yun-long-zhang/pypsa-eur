@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: Contributors to PyPSA-Eur <https://github.com/pypsa/pypsa-eur>
+#
+# SPDX-License-Identifier: CC0-1.0
+# Soft-fork test of the water module on the BE 5-node overnight test, on top of the
+# electrobiofuel test. sector.water is the v7 block of config/config_water.yaml of the
+# water-resources-study branch, with total accounting (the 2015 reference is 39-node).
+#   snakemake -c6 --configfile config/test/config.overnight.yaml \
+#     config/test/config.electrobiofuel.yaml config/test/config.water.yaml
+run:
+  name: test-water
+sector:
+  water:
+    methodology_version: 7
+    process_intensity_inheritance:
+      biomass-to-methanol CC: biomass-to-methanol
+    reference_heating_gap_policy: missing_data_only
+    enable: true
+    supply_cost: 0.0
+    spatialise_process_emissions_cc: true
+    intensity_file: data/water/parameters/water_intensities.xlsx
+    renewables:
+      enable_renewables: false
+    carbon_capture:
+      enable: true
+      exclude_carriers:
+      - DAC
+      - allam methanol
+    pv_cleaning:
+      enable: true
+      withdraw_share: 1.0
+      consumption_share: 1.0
+      include_construction_dismantling: false
+      lifetime: 30
+      carriers:
+      - solar
+      - solar-hsat
+      - solar rooftop
+    availability:
+      accounting: total
+      baseline_year: 2015
+      enable: true
+      constrain_withdrawal: true
+      constrain_consumption: false
+      constraint_scope: all
+      constraint_exclude_carriers:
+      - SMR
+      - SMR CC
+      - Haber-Bosch
+      conventional_carriers:
+      - CCGT
+      - OCGT
+      - coal
+      - lignite
+      - oil
+      - urban central gas CHP
+      - urban central gas CHP CC
+      - urban central solid biomass CHP
+      - urban central solid biomass CHP CC
+      - waste CHP
+      - waste CHP CC
+      - biomass boiler
+      - SMR
+      - SMR CC
+      - Haber-Bosch
+      shadow_prices: true
+      data_source: cwatm
+      cwatm:
+        directory: data/water/CwatM_regions_onshore_base_s_39
+        archive: data/water/CwatM_regions_onshore_base_s_39.rar
+        ssp: SSP126
+        years:
+        - 2036
+        - 2065
+        gcms:
+        - GFDL-ESM4
+        - IPSL-CM6A-LR
+        - MPI-ESM1-2-HR
+        - MRI-ESM2-0
+        - UKESM1-0-LL
+        gcm_statistic: median
+        coverage_scaling: true
+      aqueduct_file: data/water/raw/aqueduct40/CVS/Aqueduct40_future_annual_y2023m07d05.csv
+      hybas_file: data/water/raw/hydrobasins/hybas_eu_lev{level:02d}_v1c.shp
+      hybas_level: 6
+      scenario: opt50
+      reference_scenario: opt30
+      ba_max_cm_per_year: 2000
+      climate_factor_bounds:
+      - 0.25
+      - 4.0
+      environmental_flow_share: 0.6
+      stress_cap: 0.99
+      stress_exponent: 1.0
+      include_other_sector_demand: true
+      competition_field:
+        withdrawal: bws
+        consumption: bwd
+      aqueduct_monthly_file: data/water/raw/aqueduct40/CVS/Aqueduct40_baseline_monthly_y2023m07d05.csv
+      pressure_method: basin_annual_change_ratio
+      aqueduct_metadata:
+        dataset_release: '2023-07-05'
+        historical_period:
+        - 1979
+        - 2019
+        baseline_target_year: 2019
+        baseline_method: 10-year trailing moving average and Theil-Sen trend regression
+      energy_sector_share: 1.0
+      include_eu_bus: true
+      synthetic_fallback: false
+    sensitivity:
+      level: average
+solving:
+  options:
+    custom_extra_functionality: ../scripts/water/custom_extra_functionality.py
+  check_objective:
+    enable: false

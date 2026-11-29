@@ -98,6 +98,7 @@ include: "rules/collect.smk"
 include: "rules/retrieve.smk"
 include: "rules/build_electricity.smk"
 include: "rules/build_sector.smk"
+include: "rules/water.smk"
 include: "rules/compose.smk"
 include: "rules/solve.smk"
 include: "rules/postprocess.smk"
@@ -162,6 +163,16 @@ rule all:
         (expand(MYOPIC_OUTPUTS, run=config["run"]["name"]) if MYOPIC_OUTPUTS else []),
         sector_network_plot_paths,
         balance_map_paths,
+        # soft fork: water outputs (rules/water.smk)
+        (
+            expand(
+                WATER_OUTPUTS,
+                run=config["run"]["name"],
+                horizon=config["planning_horizons"],
+            )
+            if WATER_OUTPUTS
+            else []
+        ),
 
 
 rule create_scenarios:

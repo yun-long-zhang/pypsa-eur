@@ -39,6 +39,11 @@ from scripts._helpers import (
     get_temporal_resolution,
 )
 from scripts.add_electricity import flatten
+from scripts.water.tracking import water_spatial
+from scripts.electrobiofuel import (
+    add_electrobiofuel_components,
+    regionalise_liquid_fuels,
+)
 from scripts.build_transport_demand import transport_degree_factor
 from scripts.definitions.heat_sector import HeatSector
 from scripts.definitions.heat_system import HeatSystem
@@ -237,6 +242,11 @@ def define_spatial(nodes: pd.Index, options: dict) -> SimpleNamespace:
     spatial.cement.nodes = nodes + " cement"
     spatial.cement.heat = nodes + " cement heat"
     spatial.cement.location = nodes
+
+    # soft fork: nodal oil / methanol supply (scripts/electrobiofuel.py)
+    regionalise_liquid_fuels(spatial, nodes, options)
+    # soft fork: nodal process-emission accounting for water (scripts/water/tracking.py)
+    water_spatial(spatial, nodes, options)
 
     return spatial
 
@@ -5530,12 +5540,12 @@ def add_industry(
     n.add(
         "Bus",
         spatial.co2.process_emissions,
-        location=spatial.co2.locations,
+        location=spatial.co2.process_emission_locations,  # soft fork (water)
         carrier="process emissions",
         unit="t_co2",
     )
 
-    if options["co2_spatial"] or options["co2_network"]:
+    if len(spatial.co2.process_emissions) > 1:  # soft fork (water)
         p_set = (
             -industrial_demand.loc[nodes, "process emission"].rename(
                 index=lambda x: x + " process emissions"
@@ -5577,7 +5587,7 @@ def add_industry(
 
         n.add(
             "Link",
-            spatial.co2.locations,
+            spatial.co2.process_emission_locations,  # soft fork (water)
             suffix=" process emissions CC",
             bus0=spatial.co2.process_emissions,
             bus1="co2 atmosphere",
@@ -7399,6 +7409,9 @@ def main(
 
     if options["heating"]:
         add_waste_heat(n, costs, options, cf_industry)
+
+    # soft fork: electrobiofuel routes, their waste heat, oil/methanol transport
+    add_electrobiofuel_components(n, costs, spatial, options, corridors)
 
     if options["agriculture"]:
         add_agriculture(

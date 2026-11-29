@@ -6167,6 +6167,40 @@
                   "type": "number"
                 }
               }
+            },
+            "oil": {
+              "description": "Configuration for the candidate corridors of one carrier.",
+              "properties": {
+                "min_degree": {
+                  "default": 1,
+                  "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_offshore_distance": {
+                  "default": null,
+                  "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              }
+            },
+            "methanol": {
+              "description": "Configuration for the candidate corridors of one carrier.",
+              "properties": {
+                "min_degree": {
+                  "default": 1,
+                  "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_offshore_distance": {
+                  "default": null,
+                  "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              }
             }
           }
         },
@@ -6463,6 +6497,135 @@
           "default": false,
           "description": "Allow the relocation of iron ore reduction step.",
           "type": "boolean"
+        },
+        "electrobiofuel": {
+          "description": "Configuration for `sector.electrobiofuel` (one set of electrobiofuel routes).",
+          "properties": {
+            "e_biomethanol": {
+              "default": false,
+              "description": "Biomass-to-methanol with hydrogen addition.",
+              "type": "boolean"
+            },
+            "biogas_to_methanol": {
+              "default": false,
+              "description": "Biogas to methanol.",
+              "type": "boolean"
+            },
+            "biogas_to_methanol_cc": {
+              "default": false,
+              "description": "Biogas to methanol with carbon capture.",
+              "type": "boolean"
+            },
+            "e_biogas_methanol": {
+              "default": false,
+              "description": "Biogas to methanol with hydrogen addition.",
+              "type": "boolean"
+            },
+            "electrobiofuels": {
+              "default": false,
+              "description": "BtL with hydrogen addition, own parametrisation. Requires upstream `sector.electrobiofuels: false`.",
+              "type": "boolean"
+            },
+            "e_bioSNG": {
+              "default": false,
+              "description": "BioSNG with hydrogen addition.",
+              "type": "boolean"
+            },
+            "grey_methanol": {
+              "default": false,
+              "description": "Methanol from natural gas.",
+              "type": "boolean"
+            },
+            "blue_methanol": {
+              "default": false,
+              "description": "Methanol from natural gas with carbon capture (`cc_fraction`).",
+              "type": "boolean"
+            },
+            "fossil_methanol_efficiency": {
+              "default": 0.45,
+              "description": "Efficiency of grey/blue methanol (MWh MeOH per MWh gas).",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "cost_factor": {
+              "default": 1.0,
+              "description": "Factor on investment costs of the e-fuel routes.",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "biogas_transport_cost": {
+              "default": 0.7,
+              "description": "Biogas transport cost added to biogas-based methanol routes (EUR/MWh).",
+              "minimum": 0,
+              "type": "number"
+            },
+            "use_biofuel_waste_heat": {
+              "default": 0.25,
+              "description": "Share of BtL / electrobiofuels waste heat used in district heating.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "use_biosng_waste_heat": {
+              "default": 0.25,
+              "description": "Share of BioSNG / e-bioSNG waste heat used in district heating.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        },
+        "liquid_fuel_supply": {
+          "description": "Configuration for `sector.liquid_fuel_supply`.",
+          "properties": {
+            "regional_oil": {
+              "default": false,
+              "description": "Nodal oil supply (own fossil source per node) with transport. Needs `regional_oil_demand`.",
+              "type": "boolean"
+            },
+            "regional_methanol": {
+              "default": false,
+              "description": "Nodal methanol supply with transport. Needs `methanol.regional_methanol_demand`.",
+              "type": "boolean"
+            },
+            "transport_cost": {
+              "properties": {
+                "oil": {
+                  "default": 0.013,
+                  "description": "Oil transport cost (EUR/MWh/km): 0.15 EUR/t/km / 11.44 MWh/t.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "methanol": {
+                  "default": 0.027,
+                  "description": "Methanol transport cost (EUR/MWh/km): 0.15 EUR/t/km / 5.47 MWh/t.",
+                  "minimum": 0,
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "h2_electrolysis_limit": {
+          "description": "Configuration for `sector.h2_electrolysis_limit`.",
+          "properties": {
+            "enable": {
+              "default": false,
+              "description": "Cap annual hydrogen output of electrolysis.",
+              "type": "boolean"
+            },
+            "max_production": {
+              "default": null,
+              "description": "Maximum hydrogen from electrolysis (TWh/a).",
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        },
+        "water": {
+          "additionalProperties": true,
+          "description": "Water-resource extension; see scripts/water/README.rst.",
+          "type": "object"
         }
       }
     },
@@ -8347,6 +8510,83 @@
         "max"
       ]
     },
+    "_ElectrobiofuelConfig": {
+      "description": "Configuration for `sector.electrobiofuel` (one set of electrobiofuel routes).",
+      "properties": {
+        "e_biomethanol": {
+          "default": false,
+          "description": "Biomass-to-methanol with hydrogen addition.",
+          "type": "boolean"
+        },
+        "biogas_to_methanol": {
+          "default": false,
+          "description": "Biogas to methanol.",
+          "type": "boolean"
+        },
+        "biogas_to_methanol_cc": {
+          "default": false,
+          "description": "Biogas to methanol with carbon capture.",
+          "type": "boolean"
+        },
+        "e_biogas_methanol": {
+          "default": false,
+          "description": "Biogas to methanol with hydrogen addition.",
+          "type": "boolean"
+        },
+        "electrobiofuels": {
+          "default": false,
+          "description": "BtL with hydrogen addition, own parametrisation. Requires upstream `sector.electrobiofuels: false`.",
+          "type": "boolean"
+        },
+        "e_bioSNG": {
+          "default": false,
+          "description": "BioSNG with hydrogen addition.",
+          "type": "boolean"
+        },
+        "grey_methanol": {
+          "default": false,
+          "description": "Methanol from natural gas.",
+          "type": "boolean"
+        },
+        "blue_methanol": {
+          "default": false,
+          "description": "Methanol from natural gas with carbon capture (`cc_fraction`).",
+          "type": "boolean"
+        },
+        "fossil_methanol_efficiency": {
+          "default": 0.45,
+          "description": "Efficiency of grey/blue methanol (MWh MeOH per MWh gas).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "cost_factor": {
+          "default": 1.0,
+          "description": "Factor on investment costs of the e-fuel routes.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "biogas_transport_cost": {
+          "default": 0.7,
+          "description": "Biogas transport cost added to biogas-based methanol routes (EUR/MWh).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "use_biofuel_waste_heat": {
+          "default": 0.25,
+          "description": "Share of BtL / electrobiofuels waste heat used in district heating.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "use_biosng_waste_heat": {
+          "default": 0.25,
+          "description": "Share of BioSNG / e-bioSNG waste heat used in district heating.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      }
+    },
     "_EmissionPricesConfig": {
       "description": "Configuration for `costs.emission_prices` settings.",
       "properties": {
@@ -8645,6 +8885,22 @@
         "standing losses": {
           "default": 0,
           "description": "Default standing losses.",
+          "type": "number"
+        }
+      }
+    },
+    "_H2ElectrolysisLimitConfig": {
+      "description": "Configuration for `sector.h2_electrolysis_limit`.",
+      "properties": {
+        "enable": {
+          "default": false,
+          "description": "Cap annual hydrogen output of electrolysis.",
+          "type": "boolean"
+        },
+        "max_production": {
+          "default": null,
+          "description": "Maximum hydrogen from electrolysis (TWh/a).",
+          "minimum": 0,
           "type": "number"
         }
       }
@@ -8953,6 +9209,37 @@
           },
           "description": "The historic maximum relative growth of a carrier.",
           "type": "object"
+        }
+      }
+    },
+    "_LiquidFuelSupplyConfig": {
+      "description": "Configuration for `sector.liquid_fuel_supply`.",
+      "properties": {
+        "regional_oil": {
+          "default": false,
+          "description": "Nodal oil supply (own fossil source per node) with transport. Needs `regional_oil_demand`.",
+          "type": "boolean"
+        },
+        "regional_methanol": {
+          "default": false,
+          "description": "Nodal methanol supply with transport. Needs `methanol.regional_methanol_demand`.",
+          "type": "boolean"
+        },
+        "transport_cost": {
+          "properties": {
+            "oil": {
+              "default": 0.013,
+              "description": "Oil transport cost (EUR/MWh/km): 0.15 EUR/t/km / 11.44 MWh/t.",
+              "minimum": 0,
+              "type": "number"
+            },
+            "methanol": {
+              "default": 0.027,
+              "description": "Methanol transport cost (EUR/MWh/km): 0.15 EUR/t/km / 5.47 MWh/t.",
+              "minimum": 0,
+              "type": "number"
+            }
+          }
         }
       }
     },
@@ -10559,6 +10846,56 @@
               "type": "number"
             }
           }
+        },
+        "oil": {
+          "description": "Configuration for the candidate corridors of one carrier.",
+          "properties": {
+            "min_degree": {
+              "default": 1,
+              "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_offshore_distance": {
+              "default": null,
+              "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          }
+        },
+        "methanol": {
+          "description": "Configuration for the candidate corridors of one carrier.",
+          "properties": {
+            "min_degree": {
+              "default": 1,
+              "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_offshore_distance": {
+              "default": null,
+              "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "_TransportCostConfig": {
+      "properties": {
+        "oil": {
+          "default": 0.013,
+          "description": "Oil transport cost (EUR/MWh/km): 0.15 EUR/t/km / 11.44 MWh/t.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "methanol": {
+          "default": 0.027,
+          "description": "Methanol transport cost (EUR/MWh/km): 0.15 EUR/t/km / 5.47 MWh/t.",
+          "minimum": 0,
+          "type": "number"
         }
       }
     },
@@ -14276,6 +14613,40 @@
                   "type": "number"
                 }
               }
+            },
+            "oil": {
+              "description": "Configuration for the candidate corridors of one carrier.",
+              "properties": {
+                "min_degree": {
+                  "default": 1,
+                  "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_offshore_distance": {
+                  "default": null,
+                  "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              }
+            },
+            "methanol": {
+              "description": "Configuration for the candidate corridors of one carrier.",
+              "properties": {
+                "min_degree": {
+                  "default": 1,
+                  "description": "Minimum number of candidate corridors per region. The candidates start from the Gabriel graph and add the shortest Delaunay edges until each region reaches this degree. Set to 0 to use the full Delaunay graph.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_offshore_distance": {
+                  "default": null,
+                  "description": "Maximum offshore length of a candidate corridor (km). Defaults to unlimited (`.inf`).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              }
             }
           }
         },
@@ -14572,6 +14943,135 @@
           "default": false,
           "description": "Allow the relocation of iron ore reduction step.",
           "type": "boolean"
+        },
+        "electrobiofuel": {
+          "description": "Configuration for `sector.electrobiofuel` (one set of electrobiofuel routes).",
+          "properties": {
+            "e_biomethanol": {
+              "default": false,
+              "description": "Biomass-to-methanol with hydrogen addition.",
+              "type": "boolean"
+            },
+            "biogas_to_methanol": {
+              "default": false,
+              "description": "Biogas to methanol.",
+              "type": "boolean"
+            },
+            "biogas_to_methanol_cc": {
+              "default": false,
+              "description": "Biogas to methanol with carbon capture.",
+              "type": "boolean"
+            },
+            "e_biogas_methanol": {
+              "default": false,
+              "description": "Biogas to methanol with hydrogen addition.",
+              "type": "boolean"
+            },
+            "electrobiofuels": {
+              "default": false,
+              "description": "BtL with hydrogen addition, own parametrisation. Requires upstream `sector.electrobiofuels: false`.",
+              "type": "boolean"
+            },
+            "e_bioSNG": {
+              "default": false,
+              "description": "BioSNG with hydrogen addition.",
+              "type": "boolean"
+            },
+            "grey_methanol": {
+              "default": false,
+              "description": "Methanol from natural gas.",
+              "type": "boolean"
+            },
+            "blue_methanol": {
+              "default": false,
+              "description": "Methanol from natural gas with carbon capture (`cc_fraction`).",
+              "type": "boolean"
+            },
+            "fossil_methanol_efficiency": {
+              "default": 0.45,
+              "description": "Efficiency of grey/blue methanol (MWh MeOH per MWh gas).",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "cost_factor": {
+              "default": 1.0,
+              "description": "Factor on investment costs of the e-fuel routes.",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "biogas_transport_cost": {
+              "default": 0.7,
+              "description": "Biogas transport cost added to biogas-based methanol routes (EUR/MWh).",
+              "minimum": 0,
+              "type": "number"
+            },
+            "use_biofuel_waste_heat": {
+              "default": 0.25,
+              "description": "Share of BtL / electrobiofuels waste heat used in district heating.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "use_biosng_waste_heat": {
+              "default": 0.25,
+              "description": "Share of BioSNG / e-bioSNG waste heat used in district heating.",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        },
+        "liquid_fuel_supply": {
+          "description": "Configuration for `sector.liquid_fuel_supply`.",
+          "properties": {
+            "regional_oil": {
+              "default": false,
+              "description": "Nodal oil supply (own fossil source per node) with transport. Needs `regional_oil_demand`.",
+              "type": "boolean"
+            },
+            "regional_methanol": {
+              "default": false,
+              "description": "Nodal methanol supply with transport. Needs `methanol.regional_methanol_demand`.",
+              "type": "boolean"
+            },
+            "transport_cost": {
+              "properties": {
+                "oil": {
+                  "default": 0.013,
+                  "description": "Oil transport cost (EUR/MWh/km): 0.15 EUR/t/km / 11.44 MWh/t.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "methanol": {
+                  "default": 0.027,
+                  "description": "Methanol transport cost (EUR/MWh/km): 0.15 EUR/t/km / 5.47 MWh/t.",
+                  "minimum": 0,
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "h2_electrolysis_limit": {
+          "description": "Configuration for `sector.h2_electrolysis_limit`.",
+          "properties": {
+            "enable": {
+              "default": false,
+              "description": "Cap annual hydrogen output of electrolysis.",
+              "type": "boolean"
+            },
+            "max_production": {
+              "default": null,
+              "description": "Maximum hydrogen from electrolysis (TWh/a).",
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        },
+        "water": {
+          "additionalProperties": true,
+          "description": "Water-resource extension; see scripts/water/README.rst.",
+          "type": "object"
         }
       }
     },

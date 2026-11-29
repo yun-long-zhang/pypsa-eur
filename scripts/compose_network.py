@@ -47,6 +47,7 @@ from scripts.prepare_network import main as prepare_network_for_solving
 from scripts.prepare_perfect_foresight import apply_phase_outs
 from scripts.prepare_perfect_foresight import main as prepare_perfect_foresight
 from scripts.prepare_sector_network import cluster_heat_buses
+from scripts.water.tracking import add_water_components
 from scripts.prepare_sector_network import main as add_sector_components
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,10 @@ if __name__ == "__main__":
     adjustments = params.adjustments
     maybe_adjust_costs_and_potentials(n, adjustments["electricity"], current_horizon)
     maybe_adjust_costs_and_potentials(n, adjustments["sector"], current_horizon)
+
+    # soft fork: water tracking after all technologies (scripts/water/tracking.py)
+    if sector_mode:
+        add_water_components(n, inputs, params, costs)
 
     sanitize_custom_columns(n)
     sanitize_carriers(n, params.nice_names, params.tech_colors)
