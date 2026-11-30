@@ -1,0 +1,249 @@
+# yaml-language-server: $schema=../schema.default.json
+# SPDX-FileCopyrightText: Contributors to PyPSA-Eur <https://github.com/pypsa/pypsa-eur>
+#
+# SPDX-License-Identifier: CC0-1.0
+#
+# Water study v7 (39 nodes, 12h, overnight 2050) on PyPSA-Eur v2026.11.1.
+#
+# Migrated from config/water_sensitivity/config_water_v7_incr_12h_20261127.yaml of the
+# water-resources-study branch (v2025.04.0). Only deliberate choices of that run are kept,
+# i.e. entries that differed from the v2025.04.0 defaults; everything else follows the
+# v2026.11.1 defaults. Run with
+#   snakemake -c8 --configfile config/water/config.water_v7_12h.yaml
+
+run:
+  prefix: water_v2611_v7_12h
+  name: all
+  scenarios:
+    enable: true
+    file: config/water/scenarios.water_v7_12h.yaml
+  disable_progressbar: true
+  shared_resources:
+    # share everything without {horizon}; per-scenario: composed/solved networks,
+    # costs and all water budgets (they depend on environmental_flow_share)
+    policy: base
+    exclude:
+    - water/
+
+foresight: overnight
+planning_horizons: 2050
+
+electricity:
+  powerplants_filter: >-
+    (DateOut >= 2050 or DateOut != DateOut) and not (Country in
+    ['Germany', 'Switzerland', 'Austria', 'Belgium'] and Fueltype == 'Nuclear')
+  transmission_limit: v1.5
+
+transmission_projects:
+  new_link_capacity: keep
+
+biomass:
+  year: 2040
+
+clustering:
+  cluster_network:
+    n_clusters: 39
+  temporal:
+    averaging: 12h
+
+costs:
+  # technology-data 2040 assumptions for the 2050 horizon, as in v7; the custom file
+  # holds the electrobiofuel routes (planning_horizon 2040)
+  year: 2040
+  custom_cost_fn:
+  - data/custom_costs.csv
+  - data/custom_costs_electrobiofuel.csv
+
+sector:
+  H2_network: false
+  co2_vent: true
+  oil_boilers: true
+  ammonia: regional
+  aviation_demand_factor: 1.7
+  # exogenous shipping split of v7 (decision 6: may be made endogenous later)
+  shipping_methanol_share:
+    2050: 0.4
+  shipping_oil_share:
+    2050: 0.6
+  conventional_generation:
+    OCGT: gas
+    CCGT: gas
+    coal: coal
+    oil: oil
+    lignite: lignite
+    nuclear: uranium
+  regional_co2_sequestration_potential:
+    include_onshore: true
+  co2_sequestration_potential:
+    2050: 140   # overridden per scenario
+  biomass_transport: true
+  biogas_upgrading_cc: true
+  biomass_to_liquid_cc: true
+  biosng: true
+  biosng_cc: true
+  bioH2: true
+  municipal_solid_waste: true
+  solid_biomass_import:
+    enable: true
+    max_amount: 7000
+    upstream_emissions_factor: 0.0
+  # decision 5: upstream endogenous industry heat replaces the old industry_t
+  industry_heat:
+    enable: true
+  methanol:
+    regional_methanol_demand: true
+    methanol_reforming: true
+    methanol_reforming_cc: true
+    methanol_to_kerosene: true
+    methanol_to_power:
+      ccgt: true
+      ccgt_cc: true
+      allam: true
+    biomass_to_methanol_cc: true
+    meoh_to_oa: true   # was methanol_to_olefins
+  # electrobiofuel soft fork (old keys sector.methanol.e_biomethanol, sector.biogas_to_methanol, ...)
+  electrobiofuels: false   # upstream variant off; own parametrisation below
+  electrobiofuel:
+    e_biomethanol: true
+    biogas_to_methanol: true
+    biogas_to_methanol_cc: true
+    e_biogas_methanol: true
+    electrobiofuels: true
+    e_bioSNG: true
+    grey_methanol: true
+    blue_methanol: true
+    cost_factor: 1.0
+    biogas_transport_cost: 0.7
+  liquid_fuel_supply:   # decision 1 (old sector.methanol.transport)
+    regional_oil: true
+    regional_methanol: true
+  water:
+    methodology_version: 7
+    enable: true
+    process_intensity_inheritance:
+      biomass-to-methanol CC: biomass-to-methanol
+    reference_heating_gap_policy: missing_data_only
+    supply_cost: 0.0
+    spatialise_process_emissions_cc: true
+    intensity_file: data/water/parameters/water_intensities.xlsx
+    renewables:
+      enable_renewables: false
+    carbon_capture:
+      enable: true
+      exclude_carriers:
+      - DAC
+      - allam methanol
+    pv_cleaning:
+      enable: true
+      withdraw_share: 1.0
+      consumption_share: 1.0
+      include_construction_dismantling: false
+      lifetime: 30
+      carriers:
+      - solar
+      - solar-hsat
+      - solar rooftop
+    availability:
+      enable: true
+      accounting: incremental
+      baseline_year: 2015
+      # built by rule build_water_thermal_reference (resources/<run>/water/)
+      baseline_activity_method: official_generation_x_model_intensity
+      constrain_withdrawal: true
+      constrain_consumption: false
+      constraint_scope: all
+      constraint_exclude_carriers:
+      - SMR
+      - SMR CC
+      - Haber-Bosch
+      conventional_carriers:
+      - CCGT
+      - OCGT
+      - coal
+      - lignite
+      - oil
+      - urban central gas CHP
+      - urban central gas CHP CC
+      - urban central solid biomass CHP
+      - urban central solid biomass CHP CC
+      - waste CHP
+      - waste CHP CC
+      - biomass boiler
+      - SMR
+      - SMR CC
+      - Haber-Bosch
+      shadow_prices: true
+      data_source: cwatm
+      cwatm:
+        directory: data/water/CwatM_regions_onshore_base_s_39
+        archive: data/water/CwatM_regions_onshore_base_s_39.rar
+        ssp: SSP126
+        years:
+        - 2036
+        - 2065
+        gcms:
+        - GFDL-ESM4
+        - IPSL-CM6A-LR
+        - MPI-ESM1-2-HR
+        - MRI-ESM2-0
+        - UKESM1-0-LL
+        gcm_statistic: median
+        coverage_scaling: true
+      aqueduct_file: data/water/raw/aqueduct40/CVS/Aqueduct40_future_annual_y2023m07d05.csv
+      hybas_file: data/water/raw/hydrobasins/hybas_eu_lev{level:02d}_v1c.shp
+      hybas_level: 6
+      scenario: opt50
+      reference_scenario: opt30
+      ba_max_cm_per_year: 2000
+      climate_factor_bounds:
+      - 0.25
+      - 4.0
+      environmental_flow_share: 0.6   # overridden per scenario
+      stress_cap: 0.99
+      stress_exponent: 1.0
+      include_other_sector_demand: true
+      competition_field:
+        withdrawal: bws
+        consumption: bwd
+      aqueduct_monthly_file: data/water/raw/aqueduct40/CVS/Aqueduct40_baseline_monthly_y2023m07d05.csv
+      pressure_method: basin_annual_change_ratio
+      aqueduct_metadata:
+        dataset_release: '2023-07-05'
+        historical_period:
+        - 1979
+        - 2019
+        baseline_target_year: 2019
+        baseline_method: 10-year trailing moving average and Theil-Sen trend regression
+      energy_sector_share: 1.0
+      include_eu_bus: true
+      synthetic_fallback: false
+    sensitivity:
+      level: average
+
+industry:
+  waste_to_energy: true
+  waste_to_energy_cc: true
+
+solving:
+  options:
+    custom_extra_functionality: ../scripts/water/custom_extra_functionality.py
+  solver:
+    name: gurobi
+    options: gurobi-10h-stable
+  solver_options:
+    gurobi-10h-stable:
+      threads: 8
+      method: 2
+      crossover: 0
+      BarConvTol: 1.0e-06
+      Seed: 123
+      AggFill: 0
+      PreDual: 0
+      GURO_PAR_BARDENSETHRESH: 200
+      NumericFocus: 1
+      ScaleFlag: 2
+      ObjScale: -0.5
+      BarHomogeneous: 1
+      FeasibilityTol: 1.0e-06
+      OptimalityTol: 1.0e-06
+  mem_mb: 200000

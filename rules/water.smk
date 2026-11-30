@@ -63,10 +63,44 @@ def input_soft_fork_solve(w):
     inputs["water_intensity_table"] = input_water_intensities(w)
     avail = water.get("availability") or {}
     if avail.get("enable") and avail.get("accounting", "total") == "incremental":
-        if not avail.get("baseline_file"):
-            raise ValueError("Incremental water accounting requires availability.baseline_file")
-        inputs["water_baseline"] = avail["baseline_file"]
+        # a fixed file if given, else the reference built for the model regions
+        inputs["water_baseline"] = avail.get("baseline_file") or resources(
+            "water/thermal_reference.csv"
+        )
     return inputs
+
+
+def input_thermal_reference_monthly(w):
+    avail = _water_cfg(w).get("availability") or {}
+    ref = avail.get("thermal_reference") or {}
+    return ref.get("monthly_generation", "data/water/eurostat/nrg_cb_pem_GWH_2015.json")
+
+
+rule build_water_thermal_reference:
+    """Reference-year (2015) water use of the operating thermal fleet, for incremental accounting."""
+    params:
+        water=config_provider("sector", "water"),
+    input:
+        code="scripts/water/build_water_thermal_reference.py",
+        intensity_code="scripts/water/water_intensities.py",
+        intensity_table=input_water_intensities,
+        powerplants=rules.retrieve_powerplants.output["powerplants"],
+        eurostat_balances=rules.retrieve_eurostat_balances.output["tsv_gz"],
+        monthly_generation=input_thermal_reference_monthly,
+        regions_onshore=resources("onshore_regions.geojson"),
+    output:
+        baseline=resources("water/thermal_reference.csv"),
+        metadata=resources("water/thermal_reference.json"),
+        detail=resources("water/thermal_reference.detail.csv"),
+    threads: 1
+    resources:
+        mem_mb=4000,
+    log:
+        logs("water/build_water_thermal_reference.log"),
+    benchmark:
+        benchmarks("water/build_water_thermal_reference")
+    script:
+        scripts("water/build_water_thermal_reference.py")
 
 
 rule build_water_potentials:

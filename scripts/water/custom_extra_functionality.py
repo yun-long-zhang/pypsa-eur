@@ -346,7 +346,10 @@ def custom_extra_functionality(n, snapshots, snakemake):
 
     # refuse stale coefficients if the intensity workbook changed after composing
     validate_intensity_source(n, water_cfg)
-    attach_water_baseline(n, avail_cfg, intensity_level=water_cfg.get("sensitivity", {}).get("level", "average"),
+    # incremental accounting: the reference built by rule build_water_thermal_reference
+    # (or a fixed availability.baseline_file); None for total accounting
+    baseline = getattr(snakemake.input, "water_baseline", None) if snakemake else None
+    attach_water_baseline(n, avail_cfg, path=baseline, intensity_level=water_cfg.get("sensitivity", {}).get("level", "average"),
                           methodology_version=water_cfg.get("methodology_version"),
                           intensity_sha256=n.meta.get("water_intensity_snapshot", {}).get("source", {}).get("sha256"))
     if not avail_cfg.get("enable", False):

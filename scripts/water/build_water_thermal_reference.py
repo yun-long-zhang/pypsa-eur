@@ -11,13 +11,14 @@ remaining availability, a decline (retirements) is credited as recovered water.
     baseline(node, month) = sum_fuel G(country, fuel) * s(country, fuel, month)
                             * a(node | country, fuel) * intensity(fuel, node)
 
-* G   -- official gross electricity production (Eurostat energy balances, GEP);
-         Switzerland (no balance file): Eurostat monthly net generation.
+* G   -- official gross electricity production (Eurostat nrg_bal_c, GEP, the
+         same file upstream retrieves); Switzerland (not in nrg_bal_c):
+         Eurostat monthly net generation.
 * s   -- monthly shape from Eurostat ``nrg_cb_pem`` (net generation, same year).
-* a   -- share of the node in the country's capacity of that fuel (operating
-         fleet with DateIn <= year; the 2020 stock table lacks units retired
-         between the reference year and 2020, which only affects multi-node
-         countries).
+* a   -- share of the node in the country's capacity of that fuel: the
+         powerplantmatching fleet operating in the reference year (DateIn <= year,
+         DateOut >= year), without the model's ``powerplants_filter``, assigned to
+         the model regions with upstream ``map_to_country_bus``.
 * intensity -- the model's own resolved intensities (same Excel workbook and
          level as the 2050 network), so reference and 2050 use are consistent.
          Natural gas is split by the node's CHP / non-CHP gas capacity.
@@ -25,34 +26,46 @@ remaining availability, a decline (retirements) is credited as recovered water.
 Biogas and liquid biofuel generation (engines) is given no cooling water.
 The EU aggregate water bus gets a zero baseline.
 """
-import argparse
+
+if __package__:
+    from ._bootstrap import REPO
+else:
+    from _bootstrap import REPO
 import hashlib
+import os
 import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yaml
 
-REPO = Path(__file__).resolve().parents[2]
 MONTHS = range(1, 13)
 KTOE_TO_MWH = 11630.0
 QUANTITIES = ("withdrawal", "consumption")
+METHOD = "Reference-year water use of the operating thermal power fleet (v7 incremental case)."
+SOURCE = REPO / "scripts/water/build_water_thermal_reference.py"  # snakemake runs a copy
 
-# fuel -> (balance GEP columns (+), (-), monthly SIEC codes, fleet Fueltypes)
+# fuel -> (nrg_bal_c GEP SIEC codes (+), (-), monthly nrg_cb_pem SIEC codes, ppm Fueltypes)
+# (the old April-2023 balance-sheet columns: Nuclear heat; Lignite + Brown coal
+# briquettes; Solid fossil fuels + Manufactured gases - lignite; Natural gas; Oil and
+# petroleum products; Primary solid biofuels + Renewable + Non-renewable waste)
 FUELS = {
-    "nuclear": (["Nuclear heat"], [], ["N9000"], ["Nuclear"]),
-    "lignite": (["Lignite", "Brown coal briquettes"], [], ["C0000"], ["Lignite"]),
-    "coal": (["Solid fossil fuels", "Manufactured gases"], ["Lignite", "Brown coal briquettes"], ["C0000"],
-             ["Hard Coal"]),
-    "gas": (["Natural gas"], [], ["G3000"], ["Natural Gas"]),
-    "oil": (["Oil and petroleum products"], [], ["O4000XBIO"], ["Oil"]),
-    "solid_biomass_waste": (["Primary solid biofuels", "Renewable municipal waste", "Non-renewable waste"], [],
-                            ["CF_R", "CF_NR_OTH"], ["Bioenergy", "Waste"]),
+    "nuclear": (["N900H"], [], ["N9000"], ["Nuclear"]),
+    "lignite": (["C0220", "C0330"], [], ["C0000"], ["Lignite"]),
+    "coal": (["C0000X0350-0370", "C0350-0370"], ["C0220", "C0330"], ["C0000"], ["Hard Coal"]),
+    "gas": (["G3000"], [], ["G3000"], ["Natural Gas"]),
+    "oil": (["O4000XBIO"], [], ["O4000XBIO"], ["Oil"]),
+    "solid_biomass_waste": (["R5110-5150_W6000RI", "W6210", "W6100_6220"], [],
+                            ["CF_R", "CF_NR_OTH"], ["Solid Biomass", "Waste"]),
 }
 # Switzerland: monthly net generation codes per fuel (no balance file)
 CH_CODES = {"nuclear": ["N9000"], "coal": ["C0000"], "gas": ["G3000"], "oil": ["O4000XBIO"],
             "solid_biomass_waste": ["CF_R", "CF_NR_OTH"]}
+
+
+def relpath(path):
+    """Path relative to the repository (not resolved: data/water may be a symlink)."""
+    return os.path.relpath(os.path.abspath(path), REPO)
 
 
 def sha256(path):
@@ -80,21 +93,43 @@ def read_monthly(path, year):
     return pd.DataFrame(rows).set_index(["geo", "siec", "month"]).GWh
 
 
-def annual_gep(balances_dir, code, year):
-    """Gross electricity production by fuel [MWh] from the Eurostat balance sheet."""
-    path = Path(balances_dir) / f"{code}-Energy-balance-sheets-April-2023-edition.xlsb"
-    frame = pd.read_excel(path, engine="pyxlsb", sheet_name=str(year), skiprows=4, index_col=list(range(4)))
-    row = frame.loc[frame.eq("GEP").any(axis=1)]
-    if len(row) != 1:
-        raise ValueError(f"{path}: expected exactly one GEP row")
-    values = pd.to_numeric(row.iloc[0].replace("Z", 0), errors="coerce").fillna(0.0)
+def read_gep(balances_file, year):
+    """Gross electricity production [MWh] by (Eurostat geo code, fuel) from nrg_bal_c."""
+    raw = pd.read_csv(balances_file, sep="\t", dtype=str)
+    key = raw.columns[0]
+    raw[["freq", "nrg_bal", "siec", "unit", "geo"]] = raw[key].str.split(",", expand=True)
+    raw.columns = [c.strip() for c in raw.columns]
+    raw = raw[(raw.nrg_bal == "GEP") & (raw.unit == "GWH")]
+    if str(year) not in raw:
+        raise ValueError(f"{balances_file}: no data for {year}")
+    # values like "123.000 ", ": m", "45.0 p": keep the number, missing -> 0
+    value = pd.to_numeric(raw[str(year)].str.extract(r"([-\d.]+)")[0], errors="coerce").fillna(0.0)
+    table = pd.Series(value.to_numpy() * 1e3, index=pd.MultiIndex.from_arrays([raw.geo, raw.siec])).unstack()
     out = {}
     for fuel, (plus, minus, _, _) in FUELS.items():
-        missing = [c for c in plus + minus if c not in values.index]
+        missing = [c for c in plus + minus if c not in table]
         if missing:
-            raise ValueError(f"{path}: missing GEP columns {missing}")
-        out[fuel] = max(0.0, float(values[plus].sum() - values[minus].sum())) * KTOE_TO_MWH
-    return out, path
+            raise ValueError(f"{balances_file}: missing GEP SIEC codes {missing}")
+        out[fuel] = (table[plus].fillna(0).sum(axis=1) - table[minus].fillna(0).sum(axis=1)).clip(lower=0.0)
+    return pd.DataFrame(out)
+
+
+def read_fleet(powerplants_file, regions, year):
+    """powerplantmatching units operating in ``year``, with the model bus in ``bus``."""
+    import geopandas as gpd
+    import powerplantmatching  # noqa: F401  (DataFrame.powerplant accessor)
+
+    from scripts.build_powerplants import map_to_country_bus
+
+    ppl = pd.read_csv(powerplants_file, index_col=0).powerplant.convert_country_to_alpha2()
+    fueltypes = sum((v[3] for v in FUELS.values()), [])
+    ppl = ppl[ppl.Fueltype.isin(fueltypes)
+              & (ppl.DateIn.isna() | (ppl.DateIn <= year))
+              & (ppl.DateOut.isna() | (ppl.DateOut >= year))].dropna(subset=["lat", "lon"])
+    ppl = gpd.GeoDataFrame(ppl, geometry=gpd.points_from_xy(ppl.lon, ppl.lat), crs=4326)
+    regions = regions.assign(country=regions["name"].str[:2]).set_index("name")
+    ppl = map_to_country_bus(ppl, regions)
+    return pd.DataFrame(ppl.drop(columns="geometry")).dropna(subset=["bus"])
 
 
 def monthly_shape(monthly, geo, codes):
@@ -104,18 +139,11 @@ def monthly_shape(monthly, geo, codes):
     return (s / s.sum(), "nrg_cb_pem") if s.sum() > 0 else (np.full(12, 1 / 12), "flat_fallback")
 
 
-def build(config, year, fleet_file, balances_dir, monthly_file, regions_file, output):
+def build(water, year, powerplants_file, balances_file, monthly_file, regions_file, output):
     import geopandas as gpd
 
-    if __package__:
-        from .water_intensities import read_intensity_workbook, resolve_water_intensities, intensity_path
-    else:
-        import sys
-        sys.path.insert(0, str(Path(__file__).parent))
-        from water_intensities import read_intensity_workbook, resolve_water_intensities, intensity_path
+    from scripts.water.water_intensities import intensity_path, read_intensity_workbook, resolve_water_intensities
 
-    cfg = yaml.safe_load(Path(config).read_text())
-    water = cfg["sector"]["water"]
     resolved = resolve_water_intensities(water)
     level = str((water.get("sensitivity") or {}).get("level", "average")).lower()
     workbook = read_intensity_workbook(intensity_path(water["intensity_file"]))
@@ -133,11 +161,11 @@ def build(config, year, fleet_file, balances_dir, monthly_file, regions_file, ou
     country_of = {n: n[:2] for n in nodes}
     countries = sorted(set(country_of.values()))
 
-    fleet = pd.read_csv(fleet_file, index_col=0)
-    fleet = fleet[fleet.DateIn.isna() | (fleet.DateIn <= year)]
+    fleet = read_fleet(powerplants_file, regions, year)
+    gep = read_gep(balances_file, year)
     monthly = read_monthly(monthly_file, year)
 
-    records, detail, provenance = [], [], {}
+    records, detail = [], []
     for country in countries:
         code = {"GR": "EL", "GB": "UK"}.get(country, country)
         if country == "CH":
@@ -145,9 +173,10 @@ def build(config, year, fleet_file, balances_dir, monthly_file, regions_file, ou
                                 .fillna(0.0).sum() for c in CH_CODES.get(f, []))) * 1e3 for f in FUELS}
             gen_source = "Eurostat nrg_cb_pem monthly net generation (no balance file)"
         else:
-            gen, path = annual_gep(balances_dir, code, year)
-            provenance[str(path.relative_to(REPO))] = sha256(path)
-            gen_source = "Eurostat energy balance GEP (gross)"
+            if code not in gep.index:
+                raise ValueError(f"{balances_file}: no GEP data for {code}")
+            gen = gep.loc[code].to_dict()
+            gen_source = "Eurostat nrg_bal_c GEP (gross)"
         cnodes = [n for n in nodes if country_of[n] == country]
         cfleet = fleet[fleet.Country == country]
         for fuel, (_, _, codes, fueltypes) in FUELS.items():
@@ -203,30 +232,31 @@ def build(config, year, fleet_file, balances_dir, monthly_file, regions_file, ou
         baseline_year=year, diagnostic_only=False, intensity_level=level,
         intensity_source_sha256=workbook["source"]["sha256"],
         water=dict(methodology_version=water.get("methodology_version")),
-        sources=dict(balances=provenance, monthly={str(Path(monthly_file).resolve().relative_to(REPO)): sha256(monthly_file)},
-                     fleet={str(Path(fleet_file).resolve().relative_to(REPO)): sha256(fleet_file)}),
-        intensities=intensity, method=__doc__.strip().splitlines()[0],
+        sources={relpath(f): sha256(f) for f in (balances_file, monthly_file, powerplants_file, regions_file)},
+        intensities=intensity, method=METHOD,
         totals_km3={q: float(table.loc[table.quantity.eq(q), "baseline_m3"].sum() / 1e9) for q in QUANTITIES},
-        code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        code_sha256=sha256(SOURCE))
     output.with_suffix(".json").write_text(json.dumps(meta, indent=2) + "\n")
     return table, pd.DataFrame(detail)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    p.add_argument("--config", type=Path, default=REPO / "config/config_water.yaml")
-    p.add_argument("--year", type=int, default=2015)
-    p.add_argument("--fleet", type=Path, default=REPO / "resources/water/reference_2020/powerplants_s_39_2020.csv")
-    p.add_argument("--balances", type=Path, default=REPO / "data/eurostat/Balances-April2023")
-    p.add_argument("--monthly", type=Path, default=REPO / "data/eurostat/thermal_reference_2015/nrg_cb_pem_GWH_2015.json")
-    p.add_argument("--regions", type=Path, default=REPO / "resources/regions_onshore_base_s_39.geojson")
-    p.add_argument("--output", type=Path, default=REPO / "resources/water/baselines/thermal_2015_s_39_v7.csv")
-    a = p.parse_args()
-    table, detail = build(a.config, a.year, a.fleet, a.balances, a.monthly, a.regions, a.output)
-    print(a.output)
-    print(detail.groupby("technology")[["generation_MWh"]].sum().div(1e6).round(1).rename(columns={"generation_MWh": "TWh"}))
-    print((table.groupby("quantity").baseline_m3.sum() / 1e9).round(2))
-
-
 if __name__ == "__main__":
-    main()
+    if "snakemake" not in globals():
+        from scripts._helpers import mock_snakemake
+
+        snakemake = mock_snakemake("build_water_thermal_reference")
+    from scripts._helpers import configure_logging, set_scenario_config
+
+    configure_logging(snakemake)
+    set_scenario_config(snakemake)
+    water = snakemake.params.water
+    year = int(water["availability"].get("baseline_year", 2015))
+    table, detail = build(water, year, snakemake.input.powerplants, snakemake.input.eurostat_balances,
+                          snakemake.input.monthly_generation, snakemake.input.regions_onshore,
+                          snakemake.output.baseline)
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info("Reference-year generation [TWh]:\n%s",
+                detail.groupby("technology").generation_MWh.sum().div(1e6).round(1))
+    logger.info("Reference-year water use [km3]:\n%s",
+                (table.groupby("quantity").baseline_m3.sum() / 1e9).round(2))

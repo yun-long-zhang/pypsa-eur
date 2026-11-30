@@ -700,6 +700,33 @@ def _cwatm_cell_weights(template, regions):
     return W
 
 
+def _outside_clip_mask_share(root, regions):
+    """Share of each region's area outside the polygons the CwatM tifs were clipped to.
+
+    The tifs of ``data/water/CwatM_regions_onshore_base_s_39`` were clipped to the
+    onshore regions of the old (v2025.04.0) 39-node network (``mask_shapefile/``).
+    Region parts outside that mask have no data and are filled by
+    ``coverage_scaling`` with the node's mean yield. Returns NaN without a mask.
+    """
+    from pathlib import Path
+
+    masks = sorted(Path(root).glob("mask_shapefile/*.shp"))
+    if not masks:
+        return pd.Series(np.nan, index=regions["name"].to_numpy())
+    mask = pd.concat([gpd.read_file(f).to_crs(EQUAL_AREA_CRS) for f in masks]).union_all()
+    reg = regions.to_crs(EQUAL_AREA_CRS).set_index("name").geometry
+    share = (reg.difference(mask).area / reg.area).fillna(0.0)
+    large = share[share > 0.01].sort_values(ascending=False)
+    if len(large):
+        logger.warning(
+            "CwatM: %d regions have more than 1%% of their area outside the clip mask "
+            "(filled by coverage scaling): %s", len(large),
+            ", ".join(f"{k} {v:.1%}" for k, v in large.items()))
+    logger.info("CwatM: region area outside the clip mask: max %.2f%%, area-weighted %.3f%%",
+                100 * share.max(), 100 * float((share * reg.area).sum() / reg.area.sum()))
+    return share
+
+
 def cwatm_availability(
     regions: gpd.GeoDataFrame,
     cwatm_dir: str,
@@ -751,6 +778,7 @@ def cwatm_availability(
 
     W = _cwatm_cell_weights(path(gcms[0], "qtot", y0, 1), regions)
     area = W.sum(axis=1)
+    outside = _outside_clip_mask_share(root, regions)
     per_gcm = {k: {} for k in ("budget", "qtot", "atotww", "net", "deficit", "coverage")}
     for gcm in gcms:
         frames = {k: np.zeros((len(nodes), 12)) for k in ("budget", "qtot", "atotww", "net", "deficit")}
@@ -801,6 +829,7 @@ def cwatm_availability(
         diagnostics["gcm_min_m3"] = pd.DataFrame(stack.min(axis=0), index=nodes, columns=MONTHS)
         diagnostics["gcm_max_m3"] = pd.DataFrame(stack.max(axis=0), index=nodes, columns=MONTHS)
         diagnostics["coverage"] = pd.concat(per_gcm["coverage"], axis=1).min(axis=1)
+        diagnostics["outside_clip_mask"] = outside
         diagnostics["per_gcm_budget_m3"] = per_gcm["budget"]
     logger.info(
         "CwatM %s %d-%d (%s of %d GCMs), EF=%.2f: remaining withdrawal availability %.1f km^3/yr "
@@ -950,6 +979,7 @@ def cwatm_budget_records(available, details, availability):
                                      ("gcm_min_m3", "gcm_min_m3"), ("gcm_max_m3", "gcm_max_m3")):
                         row[col] = float(details[key].at[node, month])
                     row["valid_cell_share"] = float(details["coverage"].at[node])
+                    row["outside_clip_mask_share"] = float(details["outside_clip_mask"].at[node])
                 rows.append(row)
     return pd.DataFrame(rows)
 

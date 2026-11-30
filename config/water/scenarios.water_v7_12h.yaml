@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Contributors to PyPSA-Eur <https://github.com/pypsa/pypsa-eur>
+#
+# SPDX-License-Identifier: CC0-1.0
+#
+# Scenarios of config/water/config.water_v7_12h.yaml. First validation run on
+# v2026.11.1: ef60_140 only; the other v7 scenarios (EF 0.4/0.8, 1000 Mt, uncapped
+# twins) follow the same pattern.
+ef60_140:
+  sector:
+    co2_sequestration_potential:
+      2050: 140
+    water:
+      availability:
+        environmental_flow_share: 0.6
