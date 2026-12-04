@@ -1402,9 +1402,9 @@ def add_h2_electrolysis_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex
         return
     
     # Find H2 electrolysis links
-    h2_electrolysis_links = n.links.loc[
-        n.links.carrier.str.contains("H2 Electrolysis", case=False, na=False)
-    ].index
+    # only the electrolysers themselves: "H2 Electrolysis H2" is the lossless pass-through from the
+    # buffer H2 bus to the main H2 bus and must not be counted again (it double-counted H2 before)
+    h2_electrolysis_links = n.links.index[n.links.carrier == "H2 Electrolysis"]
     
     if h2_electrolysis_links.empty:
         logger.warning("No H2 electrolysis links found. Skipping H2 electrolysis limit constraint.")
@@ -1433,6 +1433,88 @@ def add_h2_electrolysis_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex
     logger.info(f"Adding H2 electrolysis production limit: {max_production} TWh/year (={max_production * nyears} TWh over {nyears:.2f} years)")
     
     n.model.add_constraints(lhs <= rhs, name="h2_electrolysis_limit")
+
+
+def add_bioenergy_limit_constraint(n: pypsa.Network, sns: pd.DatetimeIndex):
+    """
+    Limit the total bioenergy supply (domestic + imported) in TWh/year.
+
+    Total use of the domestic bioenergy carriers listed in the config (generators, by default solid
+    biomass and biogas) plus imported solid biomass (links of carrier "solid biomass import") must not
+    exceed max_total. The domestic potentials (e_sum_max) and the import limit of
+    sector.solid_biomass_import.max_amount still apply; within the total, the model chooses between
+    domestic and imported biomass by cost.
+
+    Config (sector.bioenergy_limit):
+        enable: true/false
+        max_total: TWh/year (inf = no limit)
+        carriers: list of domestic generator carriers to include
+        include_import: count imported solid biomass (default true)
+    """
+    cfg = n.config["sector"].get("bioenergy_limit", {})
+    if not cfg.get("enable", False):
+        return
+
+    max_total = float(cfg.get("max_total", np.inf))
+    if not np.isfinite(max_total):
+        logger.info("Bioenergy limit is not finite, skipping constraint.")
+        return
+
+    carriers = cfg.get("carriers", ["solid biomass", "biogas"])
+    weightings = n.snapshot_weightings.loc[sns, "generators"]
+    nyears = n.snapshot_weightings.generators.sum() / 8760
+
+    gens = n.generators.index[n.generators.carrier.isin(carriers)]
+    if gens.empty:
+        logger.warning(f"No generators with carriers {carriers} found for the bioenergy limit.")
+    lhs = (n.model["Generator-p"].loc[sns, gens] * weightings).sum()
+
+    if cfg.get("include_import", True):
+        imp = n.links.index[n.links.carrier == "solid biomass import"]
+        if not imp.empty:
+            lhs = lhs + (n.model["Link-p"].loc[sns, imp] * weightings).sum()
+
+    rhs = max_total * 1e6 * nyears
+    logger.info(
+        f"Adding bioenergy limit: {max_total} TWh/year for {carriers}"
+        f"{' + solid biomass import' if cfg.get('include_import', True) else ''}"
+    )
+    n.model.add_constraints(lhs <= rhs, name="bioenergy_limit")
+
+
+def add_resource_minimisation_penalty(n: pypsa.Network, sns: pd.DatetimeIndex):
+    """
+    Boundary analysis (revision): add a large penalty to the objective so that the solution uses as
+    little electrolytic H2 or bioenergy as feasible. The resulting use approximates the minimum that is
+    needed to satisfy all other constraints (CO2 limit, sequestration, demands, ...). The objective value
+    and costs of such runs have no economic meaning.
+
+    Config (sector.resource_minimisation):
+        enable: true/false
+        target: "h2" (electrolytic H2 output) or "bioenergy" (carriers of sector.bioenergy_limit + import)
+        penalty: EUR/MWh added to the objective for the target quantity (default 2000)
+    """
+    cfg = n.config["sector"].get("resource_minimisation", {})
+    if not cfg.get("enable", False):
+        return
+    target = cfg.get("target", "h2")
+    penalty = float(cfg.get("penalty", 2000.0))
+    w = n.snapshot_weightings.loc[sns, "generators"]
+    if target == "h2":
+        el = n.links.index[n.links.carrier == "H2 Electrolysis"]
+        expr = (n.model["Link-p"].loc[sns, el] * n.links.loc[el, "efficiency"] * w).sum()
+    elif target == "bioenergy":
+        carriers = n.config["sector"].get("bioenergy_limit", {}).get(
+            "carriers", ["solid biomass", "biogas", "municipal solid waste"])
+        gens = n.generators.index[n.generators.carrier.isin(carriers)]
+        expr = (n.model["Generator-p"].loc[sns, gens] * w).sum()
+        imp = n.links.index[n.links.carrier == "solid biomass import"]
+        if not imp.empty:
+            expr = expr + (n.model["Link-p"].loc[sns, imp] * w).sum()
+    else:
+        raise ValueError(f"unknown resource_minimisation target '{target}'")
+    logger.info(f"Resource minimisation: penalty {penalty} EUR/MWh on {target} (boundary analysis)")
+    n.model.add_objective(n.model.objective.expression + penalty * expr, overwrite=True)
 
 
 def add_co2_atmosphere_constraint(n, snapshots):
@@ -1532,6 +1614,12 @@ def extra_functionality(
 
     if config["sector"].get("h2_electrolysis_limit", {}).get("enable", False):
         add_h2_electrolysis_limit_constraint(n, snapshots)
+
+    if config["sector"].get("bioenergy_limit", {}).get("enable", False):
+        add_bioenergy_limit_constraint(n, snapshots)
+
+    if config["sector"].get("resource_minimisation", {}).get("enable", False):
+        add_resource_minimisation_penalty(n, snapshots)
 
     # Add EU liquid fuel policy constraints if enabled
     if config["sector"].get("EU_liquid_fuel_policy", False):
@@ -1690,6 +1778,10 @@ def solve_network(
         raise RuntimeError("Solving status 'warning'. Discarding solution.")
 
     if "infeasible" in condition:
+        # computing the irreducible infeasible set is single-threaded and can take hours on large
+        # models; low-resolution test runs can switch it off (solving: options: compute_infeasibilities)
+        if not solving["options"].get("compute_infeasibilities", True):
+            raise RuntimeError(f"Solving status '{condition}'. Infeasibilities not computed.")
         labels = n.model.compute_infeasibilities()
         logger.info(f"Labels:\n{labels}")
         n.model.print_infeasibilities()

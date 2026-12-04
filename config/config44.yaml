@@ -615,7 +615,7 @@ sector:
   shipping_ammonia_share: # revision: ammonia as shipping fuel (share of oil-equivalent demand)
     2050: 0.4
   shipping_ammonia_efficiency: 0.40
-  aviation_demand_factor: 1.7 #The proportion of demand for aviation compared to today’s consumption
+  aviation_demand_factor: 1.2 #The proportion of demand for aviation compared to today’s consumption (revision 2026-12-02: +20%, was 1.7)
   endogenous_aviation: true  # 或 False
   
   aviation_oil_share: 

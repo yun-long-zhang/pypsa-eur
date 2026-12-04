@@ -23,7 +23,7 @@ run:
   #- test-elec-no-onshore-wind
   scenarios:
     enable: true
-    file: config/scenarios34.yaml
+    file: config/scenarios52b.yaml  # revision: config52 without e-biofuels
   disable_progressbar: true
   shared_resources:
     policy: true
@@ -137,7 +137,7 @@ electricity:
   autarky:
     enable: false  #Require each node to be autarkic by removing all lines and links.
     by_country: false  #Require each country to be autarkic by removing all cross-border lines and links. electricity: autarky must be enabled.
-  transmission_limit: v1.5
+  transmission_limit: vopt # revision: transmission expansion sensitivity (cost-optimal line volume, no volume cap)
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#atlite
 atlite:
   cutout_directory: cutouts
@@ -612,7 +612,7 @@ sector:
     2050: 0.6
   shipping_methanol_efficiency: 0.46
   shipping_oil_efficiency: 0.40
-  aviation_demand_factor: 1.7 #The proportion of demand for aviation compared to today’s consumption
+  aviation_demand_factor: 1.2 #The proportion of demand for aviation compared to today’s consumption (revision 2026-12-02: +20%, was 1.7)
   endogenous_aviation: true  # 或 False
   
   aviation_oil_share: 
@@ -852,7 +852,7 @@ sector:
   solid_biomass_import:
     enable: true
     price: 54 #EUR/MWh
-    max_amount: 0 # TWh
+    max_amount: 1390 # TWh
     upstream_emissions_factor: .0 #.1 #share of solid biomass CO2 emissions at full combustion Upstream emissions of solid biomass imports
   imports:
     enable: false
@@ -864,9 +864,6 @@ sector:
       methanol: 121
       gas: 122
       oil: 125
-  h2_electrolysis_limit:
-    enable: true  # Set to true to enable H2 electrolysis production limit
-    max_capacity: 1000  # Maximum annual H2 production from electrolysis in TWh/year
 
 
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#industry

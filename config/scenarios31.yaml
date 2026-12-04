@@ -12,65 +12,1125 @@
 #       renewable_carriers: [wind, solar] # override the list of renewable carriers
 
 
-8-yes-nonetwork-0-H1800-200-nopolicy: 
+# config31 (e-biofuels yes): bioenergy x H2 x CS analysis, design A (2026-12-04), 108 scenarios.
+#
+# Part 1 - feasibility boundary (26): runs that minimise one resource with a large objective penalty
+#   (sector.resource_minimisation, scripts/solve_network.py). Costs of these runs have no economic meaning.
+#   8-yes-nonetwork-Bmin-{CS}-nopolicy        minimum total bioenergy, H2 unlimited
+#   8-yes-nonetwork-Hmin-{CS}-nopolicy        minimum electrolytic H2, bioenergy unlimited
+#   8-yes-nonetwork-B{b}-Hmin-{CS}-nopolicy   minimum H2 at total bioenergy b (grid levels; plus 3750 for CS 200/300)
+#
+# Part 2 - grid (69): total bioenergy b in {300,500,750,1000,2000,3000} TWh/a x H2 limit h in {400,800,1200,1600,2000}
+#   TWh/a or unlimited (H3500) x CS {200,300,500} Mt/a. Only cells that were feasible in the low-resolution test
+#   (2026-12-04) are listed; the remaining 39 cells lie below the feasibility boundary.
+#   8-yes-nonetwork-B{b}-H{h}-{CS}-nopolicy
+#
+# Part 3 - buffer (13): per bioenergy level and CS, the H2 level just below the lowest feasible one in the
+#   low-resolution test, in case the boundary moves down at full resolution. Runs that are infeasible stop at once
+#   (solving.options.compute_infeasibilities: false); run snakemake with --keep-going so the others continue.
+#
+# Total bioenergy = domestic solid biomass + biogas + municipal solid waste + imported solid biomass
+# (sector.bioenergy_limit). All parts can be run in one go.
+
+# ---------------- Part 1: feasibility boundary ----------------
+
+8-yes-nonetwork-Bmin-200-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 200
+    bioenergy_limit:
+      enable: false
     h2_electrolysis_limit:
-      max_capacity: 1800
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: bioenergy
+      penalty: 2000
 
-8-yes-nonetwork-0-H2500-200-nopolicy: 
+8-yes-nonetwork-Hmin-200-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 200
+    bioenergy_limit:
+      enable: false
     h2_electrolysis_limit:
-      max_capacity: 2500
-      
-8-yes-nonetwork-0-H3500-200-nopolicy: 
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B300-Hmin-200-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 300
     h2_electrolysis_limit:
-      max_capacity: 3500
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
 
-8-yes-nonetwork-0-H1800-300-nopolicy: 
+8-yes-nonetwork-B500-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 500
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B750-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 750
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B1000-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 1000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B2000-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 2000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B3000-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 3000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B3750-Hmin-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      enable: true
+      max_total: 3750
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-Bmin-300-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 300
+    bioenergy_limit:
+      enable: false
     h2_electrolysis_limit:
-      max_capacity: 1800
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: bioenergy
+      penalty: 2000
 
-8-yes-nonetwork-0-H2500-300-nopolicy: 
+8-yes-nonetwork-Hmin-300-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 300
+    bioenergy_limit:
+      enable: false
     h2_electrolysis_limit:
-      max_capacity: 2500
-      
-8-yes-nonetwork-0-H3500-300-nopolicy: 
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B300-Hmin-300-nopolicy:
   sector:
     co2_sequestration_potential:
       2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 300
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B500-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 500
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B750-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 750
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B1000-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 1000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B2000-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 2000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B3000-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 3000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B3750-Hmin-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      enable: true
+      max_total: 3750
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-Bmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: false
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: bioenergy
+      penalty: 2000
+
+8-yes-nonetwork-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: false
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B300-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 300
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B500-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 500
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B750-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 750
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B1000-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 1000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B2000-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 2000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+8-yes-nonetwork-B3000-Hmin-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      enable: true
+      max_total: 3000
+    h2_electrolysis_limit:
+      enable: false
+    resource_minimisation:
+      enable: true
+      target: h2
+      penalty: 2000
+
+# ---------------- Part 2: grid (feasible cells) ----------------
+
+8-yes-nonetwork-B300-H3500-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 300
     h2_electrolysis_limit:
       max_capacity: 3500
 
-8-yes-nonetwork-0-H1800-500-nopolicy: 
+8-yes-nonetwork-B500-H3500-200-nopolicy:
   sector:
     co2_sequestration_potential:
-      2050: 500
-    h2_electrolysis_limit:
-      max_capacity: 1800
-
-8-yes-nonetwork-0-H2500-500-nopolicy: 
-  sector:
-    co2_sequestration_potential:
-      2050: 500
-    h2_electrolysis_limit:
-      max_capacity: 2500
-      
-8-yes-nonetwork-0-H3500-500-nopolicy: 
-  sector:
-    co2_sequestration_potential:
-      2050: 500
+      2050: 200
+    bioenergy_limit:
+      max_total: 500
     h2_electrolysis_limit:
       max_capacity: 3500
+
+8-yes-nonetwork-B750-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B750-H3500-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B1000-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B1000-H3500-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B2000-H1200-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B2000-H1600-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B2000-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B2000-H3500-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B3000-H400-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B3000-H800-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B3000-H1200-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B3000-H1600-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B3000-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B3000-H3500-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B300-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B300-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B500-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B500-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B750-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B750-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B750-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B1000-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B1000-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B1000-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B2000-H800-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B2000-H1200-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B2000-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B2000-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B2000-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B3000-H400-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B3000-H800-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B3000-H1200-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B3000-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B3000-H2000-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B3000-H3500-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B300-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B300-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B300-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B300-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B500-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B500-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B500-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B500-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B500-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B750-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B750-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B750-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B750-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B750-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B1000-H400-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B1000-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B1000-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B1000-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B1000-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B1000-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B2000-H400-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B2000-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B2000-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B2000-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B2000-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B2000-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+8-yes-nonetwork-B3000-H400-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B3000-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B3000-H1200-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B3000-H1600-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B3000-H2000-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B3000-H3500-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 3000
+    h2_electrolysis_limit:
+      max_capacity: 3500
+
+# ---------------- Part 3: buffer cells just below the low-resolution boundary ----------------
+
+8-yes-nonetwork-B300-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B500-H2000-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 2000
+
+8-yes-nonetwork-B750-H1600-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B1000-H1600-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B2000-H800-200-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 200
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B300-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B500-H1600-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 1600
+
+8-yes-nonetwork-B750-H1200-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B1000-H1200-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 1000
+    h2_electrolysis_limit:
+      max_capacity: 1200
+
+8-yes-nonetwork-B2000-H400-300-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 300
+    bioenergy_limit:
+      max_total: 2000
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B300-H800-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 300
+    h2_electrolysis_limit:
+      max_capacity: 800
+
+8-yes-nonetwork-B500-H400-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 500
+    h2_electrolysis_limit:
+      max_capacity: 400
+
+8-yes-nonetwork-B750-H400-500-nopolicy:
+  sector:
+    co2_sequestration_potential:
+      2050: 500
+    bioenergy_limit:
+      max_total: 750
+    h2_electrolysis_limit:
+      max_capacity: 400
+

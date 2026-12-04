@@ -23,7 +23,7 @@ run:
   #- test-elec-no-onshore-wind
   scenarios:
     enable: true
-    file: config/scenarios20.yaml
+    file: config/scenarios51b.yaml
   disable_progressbar: true
   shared_resources:
     policy: true
@@ -612,7 +612,7 @@ sector:
     2050: 0.6
   shipping_methanol_efficiency: 0.46
   shipping_oil_efficiency: 0.40
-  aviation_demand_factor: 1.7 #The proportion of demand for aviation compared to today’s consumption
+  aviation_demand_factor: 1.2 #The proportion of demand for aviation compared to today’s consumption (revision 2026-12-02: +20%, was 1.7)
   endogenous_aviation: true  # 或 False
   
   aviation_oil_share: 
@@ -717,18 +717,18 @@ sector:
       allam: true  #Add Allam cycle gas power plants using methanol
     biomass_to_methanol: true
     biomass_to_methanol_cc: true
-    e_biomethanol: true
+    e_biomethanol: false
   H2_network: false
   H2_retrofit: false  # if set to True existing gas pipes can be retrofitted to H2 pipes
   # according to hydrogen backbone strategy (April, 2020) p.15
   # https://gasforclimate2050.eu/wp-content/uploads/2020/07/2020_European-Hydrogen-Backbone_Report.pdf
   # 60% of original natural gas capacity could be used in cost-optimal case as H2 capacity
   biogas_to_methanol: true
-  e_biogas_methanol: true
+  e_biogas_methanol: false
   e_biofuels_cost_factor: 1.0  #The cost factor for e-biofuels investment costs
   biogas_transport_cost: 0.7 # €/MWh/km For biogas distribution via pipelines, costs are around 7 €/MWh for a 10 km distance.  doi:10.1080/17597269.2024.2318515.
-  electrobiofuels: true
-  e_bioSNG: true
+  electrobiofuels: false
+  e_bioSNG: false
   
   EU_liquid_fuel_policy: false # whether to consider the EU liquid fuel policy for aviation
   oil_cracking: true
@@ -781,7 +781,7 @@ sector:
   biomass_transport: true  #Add option for transporting solid biomass between nodes
   biomass_transport_costs_file: "resources/biomass_transport_costs.csv"
   liquid_fuel_transport:  # revision: liquid fuel transport between neighbouring nodes (default in all configs)
-    enable: true
+    enable: false  # revision config51/51b (R3 regional): counterfactual, every node self-sufficient in liquid fuels (no inter-node oil/methanol transport)
     carriers: [oil, green oil, methanol, green methanol, grey methanol, blue methanol]
     # Both costs use the same freight cost of 0.15 EUR/t-km, converted to EUR/MWh/km with each fuel's heating value.
     methanol_transport_cost: 0.027  # EUR/MWh/km; methanol 19.7 MJ/kg = 5.47 MWh/t -> 0.15/5.47 = 0.027 (= 27 EUR/MWh/1000km); from https://github.com/p-glaum/min-MeOH-economy/blob/master/config/config.default.yaml
@@ -864,9 +864,6 @@ sector:
       methanol: 121
       gas: 122
       oil: 125
-  h2_electrolysis_limit:
-    enable: true  # Set to true to enable H2 electrolysis production limit
-    max_production: 1000  # Maximum annual H2 production from electrolysis in TWh/year
 
 
 # docs in https://pypsa-eur.readthedocs.io/en/latest/configuration.html#industry

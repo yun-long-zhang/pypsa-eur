@@ -612,7 +612,7 @@ sector:
     2050: 0.6
   shipping_methanol_efficiency: 0.46
   shipping_oil_efficiency: 0.40
-  aviation_demand_factor: 1.7 #The proportion of demand for aviation compared to today’s consumption
+  aviation_demand_factor: 1.2 #The proportion of demand for aviation compared to today’s consumption (revision 2026-12-02: +20%, was 1.7)
   endogenous_aviation: true  # 或 False
   
   aviation_oil_share: 
@@ -852,7 +852,7 @@ sector:
   solid_biomass_import:
     enable: true
     price: 54 #EUR/MWh
-    max_amount: 0 # TWh
+    max_amount: 3000 # TWh  (revision config31: high enough that sector.bioenergy_limit is the binding limit)
     upstream_emissions_factor: .0 #.1 #share of solid biomass CO2 emissions at full combustion Upstream emissions of solid biomass imports
   imports:
     enable: false
@@ -864,6 +864,11 @@ sector:
       methanol: 121
       gas: 122
       oil: 125
+  bioenergy_limit:  # revision (config31): total bioenergy supply in TWh/a, domestic + imported; set per scenario
+    enable: true
+    max_total: .inf
+    carriers: [solid biomass, biogas, municipal solid waste]  # all domestic bioenergy sources in the model
+    include_import: true  # imported solid biomass counts towards the total
   h2_electrolysis_limit:
     enable: true  # Set to true to enable H2 electrolysis production limit
     max_capacity: 1000  # Maximum annual H2 production from electrolysis in TWh/year
@@ -1041,6 +1046,7 @@ adjustments: #Multiply original value with given factor
 solving:
   #tmpdir: "path/to/tmp"
   options:
+    compute_infeasibilities: false  # revision config31: grid cells near the feasibility boundary may be infeasible; skip the slow IIS computation
     clip_p_max_pu: 1.e-2
     load_shedding: false
     curtailment_mode: false

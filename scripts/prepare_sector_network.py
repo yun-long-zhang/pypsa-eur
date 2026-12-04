@@ -3760,6 +3760,18 @@ def add_methanol(
         add_methanol_reforming_cc(n=n, costs=costs)
 
 
+def biogas_methanol_residual_co2(costs, efficiency):
+    """
+    CO2 (t/MWh biogas) not ending up in the methanol of a biogas-to-methanol route.
+
+    Carbon balance: biogas carbon (60% CH4 / 40% CO2) minus the carbon in the methanol output
+    (efficiency x methanol CO2 intensity). Used instead of the "C in fuel" / "CO2 stored" values of
+    the cost table, which come from Park et al. (2025) for a biogas with ~75% CH4 and do not close
+    the carbon balance with the PyPSA-Eur biogas composition.
+    """
+    return costs.at["biogas", "CO2 intensity"] - efficiency * costs.at["methanol", "CO2 intensity"]
+
+
 def add_biomass(
     n,
     costs,
@@ -4121,6 +4133,7 @@ def add_biomass(
 
     if options["biogas_to_methanol"]:
         efficiency = costs.at["biogas-to-methanol", "efficiency-biogas"]
+        co2_residual = biogas_methanol_residual_co2(costs, efficiency)  # carbon balance
         capital_cost = efficiency * costs.at["biogas-to-methanol", "capital_cost"]# https://doi.org/10.1016/j.enconman.2025.120052
         marginal_cost = costs.at["biogas-to-methanol", "VOM"] * costs.at["biogas-to-methanol", "efficiency-biogas"]
         if options.get("biogas_transport_cost", False):
@@ -4133,14 +4146,14 @@ def add_biomass(
             bus2="co2 atmosphere",
             efficiency=efficiency,
             efficiency2=-costs.at["biogas", "CO2 intensity"]
-            + costs.at["biogas-to-methanol", "CO2 stored"],
+            + co2_residual,
             carrier="biogas to methanol",
             capital_cost=capital_cost,
             p_nom_extendable=True,
             marginal_cost=marginal_cost,
         )
 
-        capital_cost_cc = capital_cost + costs.at["cement capture", "capital_cost"] * costs.at["biogas-to-methanol", "CO2 stored"]
+        capital_cost_cc = capital_cost + costs.at["cement capture", "capital_cost"] * co2_residual
 
         n.add(
             "Link",
@@ -4151,8 +4164,8 @@ def add_biomass(
             bus3=spatial.co2.nodes,
             efficiency=efficiency,
             efficiency2=-costs.at["biogas", "CO2 intensity"]
-            + costs.at["biogas-to-methanol", "CO2 stored"] * (1 - costs.at["biogas-to-methanol", "capture rate"]),
-            efficiency3=costs.at["biogas-to-methanol", "CO2 stored"] * costs.at["biogas-to-methanol", "capture rate"],
+            + co2_residual * (1 - costs.at["biogas-to-methanol", "capture rate"]),
+            efficiency3=co2_residual * costs.at["biogas-to-methanol", "capture rate"],
             carrier="biogas to methanol CC",
             capital_cost=capital_cost_cc,
             p_nom_extendable=True,
@@ -4172,7 +4185,8 @@ def add_biomass(
             lifetime=costs.at["e-biogas-methanol", "lifetime"],
             efficiency=costs.at["e-biogas-methanol", "efficiency-biogas"],
             efficiency2=-costs.at["e-biogas-methanol", "efficiency-hydrogen-biogas"],
-            efficiency3=-costs.at["biogas", "CO2 intensity"] + costs.at["biogas-to-methanol", "CO2 stored"] * (1 - costs.at["biogas-to-methanol", "capture rate"]),
+            # carbon balance: all biogas carbon not in the methanol is released (no capture on this route)
+            efficiency3=-costs.at["e-biogas-methanol", "efficiency-biogas"] * costs.at["methanol", "CO2 intensity"],
             p_nom_extendable=True,
             capital_cost=costs.at["e-biogas-methanol", "capital_cost"]
             * costs.at["e-biogas-methanol", "efficiency-biogas"] * (options.get("e_biofuels_cost_factor") or 1),   #https://doi.org/10.1016/j.enconman.2025.120052
@@ -6093,6 +6107,7 @@ def add_aviation(
 
     if options["biogas_to_methanol"]:
         efficiency = costs.at["biogas-to-methanol", "efficiency-biogas"]
+        co2_residual = biogas_methanol_residual_co2(costs, efficiency)  # carbon balance
         capital_cost = efficiency * costs.at["biogas-to-methanol", "capital_cost"]# https://doi.org/10.1016/j.enconman.2025.120052
         marginal_cost = costs.at["biogas-to-methanol", "VOM"] * costs.at["biogas-to-methanol", "efficiency-biogas"]
         if options.get("biogas_transport_cost", False):
@@ -6105,14 +6120,14 @@ def add_aviation(
             bus2="co2 atmosphere",
             efficiency=efficiency,
             efficiency2=-costs.at["biogas", "CO2 intensity"]
-            + costs.at["biogas-to-methanol", "CO2 stored"],
+            + co2_residual,
             carrier="biogas to methanol 2",
             capital_cost=capital_cost,
             p_nom_extendable=True,
             marginal_cost=marginal_cost,
         )
 
-        capital_cost_cc = capital_cost + costs.at["cement capture", "capital_cost"] * costs.at["biogas-to-methanol", "CO2 stored"]
+        capital_cost_cc = capital_cost + costs.at["cement capture", "capital_cost"] * co2_residual
 
         n.add(
             "Link",
@@ -6123,8 +6138,8 @@ def add_aviation(
             bus3=spatial.co2.nodes,
             efficiency=efficiency,
             efficiency2=-costs.at["biogas", "CO2 intensity"]
-            + costs.at["biogas-to-methanol", "CO2 stored"] * (1 - costs.at["biogas-to-methanol", "capture rate"]),
-            efficiency3=costs.at["biogas-to-methanol", "CO2 stored"] * costs.at["biogas-to-methanol", "capture rate"],
+            + co2_residual * (1 - costs.at["biogas-to-methanol", "capture rate"]),
+            efficiency3=co2_residual * costs.at["biogas-to-methanol", "capture rate"],
             carrier="biogas to methanol CC 2",
             capital_cost=capital_cost_cc,
             p_nom_extendable=True,
@@ -6144,7 +6159,8 @@ def add_aviation(
             lifetime=costs.at["e-biogas-methanol", "lifetime"],
             efficiency=costs.at["e-biogas-methanol", "efficiency-biogas"],
             efficiency2=-costs.at["e-biogas-methanol", "efficiency-hydrogen-biogas"],
-            efficiency3=-costs.at["biogas", "CO2 intensity"] + costs.at["biogas-to-methanol", "CO2 stored"] * (1 - costs.at["biogas-to-methanol", "capture rate"]),
+            # carbon balance: all biogas carbon not in the methanol is released (no capture on this route)
+            efficiency3=-costs.at["e-biogas-methanol", "efficiency-biogas"] * costs.at["methanol", "CO2 intensity"],
             p_nom_extendable=True,
             capital_cost=costs.at["e-biogas-methanol", "capital_cost"]
             * costs.at["e-biogas-methanol", "efficiency-biogas"] * (options.get("e_biofuels_cost_factor") or 1),   #https://doi.org/10.1016/j.enconman.2025.120052
